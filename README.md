@@ -11,6 +11,12 @@ Prices swing from below -200 €/MWh on sunny spring days to over 500 €/MWh du
 
 ![Price 2025](price_2025.png)
 
+## Features
+Calendar features in local time (Europe/Berlin): hour, weekday, month, weekend and German public holidays (`features.py`).
+On workdays the price shows a morning and an evening peak; on weekends and holidays the morning peak disappears and the midday dip (solar) is much deeper.
+
+![Average price by hour](price_profile.png)
+
 ## Results
 | Model | MAE (€/MWh) |
 |---|---|
@@ -20,9 +26,12 @@ Prices swing from below -200 €/MWh on sunny spring days to over 500 €/MWh du
 
 ## Roadmap
 - [x] Load data, baseline forecast
-- [ ] Features: hour, weekday, wind and solar forecast, load
-- [ ] ML models and comparison
+- [x] Calendar features: hour, weekday, month, weekend, holidays
+- [ ] Features: wind and solar forecast, load
+- [ ] ML models (linear regression, XGBoost) with a time-based train/test split
 - [ ] Battery dispatch strategy based on the forecast
+
+Details and evaluation rules: [ROADMAP.md](ROADMAP.md)
 
 ## How to run
 ```bash
@@ -31,6 +40,7 @@ python -m venv .venv
 pip install -r requirements.txt
 jupyter notebook 01_daten.ipynb # load data + baseline
 python plot_preise.py           # recreate price_2025.png
+python features.py              # calendar features + price_profile.png
 ```
 
 ## Tech
