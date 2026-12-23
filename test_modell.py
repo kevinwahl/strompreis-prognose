@@ -2,13 +2,18 @@
 import numpy as np
 import pandas as pd
 
-from modell import EXOGEN, lade_csv, merkmale
+from daten import lade_historie
+from modell import EXOGEN, merkmale, trainieren
 from prognose import prognose
+
+
+def lade_2025():
+    return lade_historie().loc["2025"]
 
 
 def test_kein_blick_in_die_zukunft():
     """Preise ab Liefertag duerfen die Merkmale des Liefertags nicht veraendern."""
-    preis, _ = lade_csv()
+    preis = lade_2025()["preis"]
     for tag in ("2025-03-30", "2025-03-31", "2025-07-15", "2025-10-26", "2025-10-27"):
         a = pd.Timestamp(tag, tz="Europe/Berlin").tz_convert("UTC").tz_localize(None)
         ziel = (preis.index >= a) & (preis.index < a + pd.Timedelta(hours=23))
@@ -17,7 +22,7 @@ def test_kein_blick_in_die_zukunft():
 
 
 def test_verzoegerung_in_ortszeit():
-    preis, _ = lade_csv()
+    preis = lade_2025()["preis"]
     X = merkmale(preis)
     # normaler Tag: 24 h zurueck; nach der Umstellung auf Sommerzeit: gleiche Ortsstunde = 23 h zurueck
     assert X.loc["2025-07-15 10:00", "preis_d1"] == preis["2025-07-14 10:00"]
@@ -25,9 +30,22 @@ def test_verzoegerung_in_ortszeit():
 
 
 def test_prognose_hat_alle_stunden():
-    """Kuenstliche Einspeisedaten, prueft nur den Ablauf (23, 24 und 25 Stunden)."""
-    preis, _ = lade_csv()
-    exo = pd.DataFrame(np.random.default_rng(0).uniform(1e3, 5e4, (len(preis), 4)), preis.index, EXOGEN)
+    """Tage mit 23, 24 und 25 Stunden."""
+    df = lade_2025()
     for tag, n in (("2025-03-30", 23), ("2025-07-15", 24), ("2025-10-26", 25)):
-        p = prognose(preis, exo, tag)
+        p = prognose(df["preis"], df[EXOGEN], tag)
         assert len(p) == n and p.notna().all()
+
+
+def test_training_nur_mit_frueheren_tagen_und_neuere_zaehlen_mehr():
+    class Merker:
+        def fit(self, X, y, sample_weight):
+            self.index, self.gewicht = X.index, sample_weight
+            return self
+
+    df = lade_historie()
+    m = trainieren(Merker, merkmale(df["preis"], df[EXOGEN]), df["preis"], "2026-06-01")
+    assert m.index.max() == pd.Timestamp("2026-05-31 21:00")  # 23 Uhr Ortszeit
+    assert m.index.min() >= pd.Timestamp("2016-05-31 22:00")  # 10 Jahre
+    assert (np.diff(m.gewicht) >= 0).all()
+    assert np.isclose(m.gewicht[-24 * 365 - 1] / m.gewicht[-1], 0.5, atol=0.01)
