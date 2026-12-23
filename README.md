@@ -13,15 +13,23 @@ Prices swing from below -200 €/MWh on sunny spring days to over 500 €/MWh du
 ![Price 2025](price_2025.png)
 
 ## Results
-Backtest from 1 April to 31 December 2025 (6,601 hours). Models are retrained every week using only earlier data.
+**Main evaluation:** trained on January-September 2025, tested on October-December 2025 (never shuffled).
+
+| Model | MAE (€/MWh) | RMSE (€/MWh) | MAE vs. baseline |
+|---|---|---|---|
+| Baseline: same hour yesterday | 25.7 | 40.2 | |
+| Linear regression (ridge, one model per hour) | 18.5 | 25.9 | -28% |
+| **XGBoost** | **16.1** | **24.0** | **-37%** |
+
+**With weekly retraining** (as in real operation), tested on April-December 2025:
 
 | Model | MAE (€/MWh) | RMSE (€/MWh) | MAE vs. baseline |
 |---|---|---|---|
 | Baseline: same hour yesterday | 24.8 | 38.6 | |
-| Linear regression (ridge, one model per hour) | 14.5 | 21.8 | -42% |
+| Linear regression | 14.5 | 21.8 | -42% |
 | **XGBoost** | **11.8** | **20.0** | **-52%** |
 
-Without the load, wind and solar forecasts, XGBoost only reaches 18.4 €/MWh. (The baseline over the full year is 25.9 €/MWh.)
+Residual load (load minus wind and solar) is by far the most important feature. Without the load, wind and solar forecasts, XGBoost only reaches 19.6 €/MWh in the main evaluation.
 
 ![Backtest](prognose_vergleich.png)
 
@@ -46,7 +54,7 @@ pip install -r requirements.txt
 jupyter notebook 01_daten.ipynb # load data + baseline
 python plot_preise.py           # recreate price_2025.png
 python daten.py                 # download prices and load/wind/solar forecasts (CSVs are included)
-python modell.py                # backtest, writes ergebnisse.csv and prognose_vergleich.png
+python modell.py                # evaluation, writes ergebnisse.csv and prognose_vergleich.png
 python prognose.py              # forecast tomorrow's 24 hourly prices
 python -m pytest test_modell.py # tests, incl. check against look-ahead leakage
 ```

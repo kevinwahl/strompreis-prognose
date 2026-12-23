@@ -1,6 +1,9 @@
 """Merkmale, Modelle und Backtest fuer die Day-Ahead-Preisprognose DE-LU.
 
-    python modell.py      # Backtest auf 2025, schreibt ergebnisse.csv und prognose_vergleich.png
+    python modell.py      # Auswertung 2025, schreibt ergebnisse.csv und prognose_vergleich.png
+
+Hauptauswertung: Training Januar-September 2025, Test Oktober-Dezember 2025, nie gemischt.
+Zusaetzlich: Backtest ab April mit woechentlich neu trainierten Modellen (wie im Betrieb).
 
 Am Vortag (D-1) werden alle Stunden des Liefertags D auf einmal vorhergesagt. Genutzt werden
 nur Preise bis einschliesslich D-1 und die Day-Ahead-Prognosen fuer Last, Wind und Solar.
@@ -13,13 +16,15 @@ from pathlib import Path
 import holidays
 import numpy as np
 import pandas as pd
+from sklearn.inspection import permutation_importance
 from sklearn.linear_model import RidgeCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
 
 EXOGEN = ["load", "wind_onshore", "wind_offshore", "solar"]
-ERSTER_TESTTAG = "2025-04-01"
+TESTBEGINN = "2025-10-01"
+BACKTEST_BEGINN = "2025-04-01"
 
 
 def lade_csv(name="2025"):
@@ -91,14 +96,18 @@ def xgboost_modell():
 MODELLE = {"Linear regression": LineareRegression, "XGBoost": xgboost_modell}
 
 
-def backtest(X, y, erster_testtag=ERSTER_TESTTAG):
-    """Woechentlich neu trainieren, nur mit Daten vor der jeweiligen Testwoche."""
+def auswerten(X, y, testbeginn, schritt=None):
+    """Test ab `testbeginn`, trainiert wird nur mit frueheren Tagen.
+
+    Ohne `schritt` wird einmal trainiert, sonst alle `schritt` Tage neu.
+    """
     ok = X.notna().all(axis=1) & y.notna()
     X, y = X[ok], y[ok]
     tag = X.index.tz_localize("UTC").tz_convert("Europe/Berlin").tz_localize(None).normalize()
+    schritt = schritt or (tag.max() - pd.Timestamp(testbeginn)).days + 1
     teile = []
-    for start in pd.date_range(erster_testtag, tag.max(), freq="7D"):
-        train, test = tag < start, (tag >= start) & (tag < start + pd.Timedelta(days=7))
+    for start in pd.date_range(testbeginn, tag.max(), freq=f"{schritt}D"):
+        train, test = tag < start, (tag >= start) & (tag < start + pd.Timedelta(days=schritt))
         if not test.any():
             continue
         p = pd.DataFrame({"preis": y[test], "Baseline (24h)": X.loc[test, "preis_d1"]})
@@ -115,6 +124,15 @@ def kennzahlen(p):
     return t
 
 
+def wichtigkeit(X, y, testbeginn=TESTBEGINN):
+    """Permutationswichtigkeit: Anstieg des Test-MAE, wenn ein Merkmal zufaellig gemischt wird."""
+    ok = X.notna().all(axis=1) & y.notna()
+    train, test = ok & (X.index < testbeginn), ok & (X.index >= testbeginn)
+    r = permutation_importance(xgboost_modell().fit(X[train], y[train]), X[test], y[test],
+                               scoring="neg_mean_absolute_error", n_repeats=3, random_state=0)
+    return pd.Series(r.importances_mean, X.columns).sort_values(ascending=False)
+
+
 def grafik(p, datei="prognose_vergleich.png"):
     import matplotlib.pyplot as plt
 
@@ -124,7 +142,7 @@ def grafik(p, datei="prognose_vergleich.png"):
     a.plot(woche.index, woche["preis"], color="black", lw=1.8, label="Actual price")
     for name in ("Linear regression", "XGBoost"):
         a.plot(woche.index, woche[name], color=farben[name], lw=1.3, label=name)
-    a.set_title("Last two weeks of the backtest", loc="left")
+    a.set_title("Last two weeks of 2025, models trained on January-September", loc="left")
     a.set_ylabel("€/MWh")
     a.margins(x=0)
     f = p.drop(columns="preis").sub(p["preis"], axis=0).abs()
@@ -145,8 +163,15 @@ if __name__ == "__main__":
     preis, exo = lade_csv()
     print("Merkmale:", "Preise + Kalender" + (" + Last/Wind/Solar" if exo is not None else
           " (einspeisung_2025.csv fehlt, erst 'python daten.py' ausfuehren)"))
-    p = backtest(merkmale(preis, exo), preis)
-    print(f"Testzeitraum ab {ERSTER_TESTTAG}, {len(p)} Stunden")
-    print(kennzahlen(p).to_string(formatters={"MAE vs. Baseline": "{:+.0%}".format}, float_format="{:.1f}".format))
-    p.round(2).to_csv("ergebnisse.csv")
-    grafik(p)
+    X = merkmale(preis, exo)
+    for titel, beginn, schritt in [("Training Jan-Sep, Test ab", TESTBEGINN, None),
+                                   ("Woechentlich neu trainiert, Test ab", BACKTEST_BEGINN, 7)]:
+        p = auswerten(X, preis, beginn, schritt)
+        print(f"\n{titel} {beginn} ({len(p)} Stunden)")
+        print(kennzahlen(p).to_string(formatters={"MAE vs. Baseline": "{:+.0%}".format},
+                                      float_format="{:.1f}".format))
+        if schritt is None:
+            p.round(2).to_csv("ergebnisse.csv")
+            grafik(p)
+    print("\nWichtigste Merkmale XGBoost (Anstieg des MAE in €/MWh):")
+    print(wichtigkeit(X, preis).head(8).round(1).to_string())
