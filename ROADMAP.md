@@ -21,7 +21,7 @@ the same way, so the results table in the README stays a fair comparison.
 | 5 | Linear regression | First ML model (scikit-learn). Easy to interpret: the coefficients show how much each feature moves the price. | ✅ `modell.py` |
 | 6 | XGBoost | Gradient-boosted trees capture non-linear effects (e.g. prices drop sharply only when solar is very high). Compare MAE and feature importance with step 5. | ✅ `modell.py` |
 | 7 | Battery dispatch strategy | Use the forecast to schedule a simple battery (e.g. 1 MW / 2 MWh): charge in the cheapest hours, discharge in the most expensive. Compare revenue with perfect foresight and with the baseline forecast. | ✅ `batterie.py` |
-| 8 | Polish | Clean notebooks, final charts, README summary of results and lessons learned. | ⬜ |
+| 8 | Polish | Clean notebooks, final charts, README summary of results and lessons learned. | ✅ |
 
 ## Possible extras (only if time allows)
 - More training data (2023-2024), so the model sees more than one year of seasons
