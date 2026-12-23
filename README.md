@@ -66,6 +66,14 @@ A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and pa
 
 **Assumptions:** 90% round-trip efficiency, empty at the start and end of each day, day-ahead market only, no influence on the price. Battery wear (about 1.8 cycles per day), grid fees and trading fees are not included, so this is gross revenue, not profit. The limitation on forecast timing above applies here too.
 
+## Lessons learned
+- **Residual load drives the price.** Adding the load, wind and solar forecasts cuts the XGBoost error from 19.6 to 16.1 €/MWh.
+- **Models age quickly.** Trained only until September, XGBoost overestimates December prices by 17 €/MWh on average and is barely better than the baseline in that month. Weekly retraining lowers its October-December error from 16.1 to 13.0 €/MWh.
+- **Price spikes remain hard.** Above 200 €/MWh, even the weekly retrained XGBoost is off by 71 €/MWh on average and mostly too low. Such hours are rare (97 of 6,601), so there is little to learn from.
+- **A battery needs the right order of hours, not the exact price.** That is why the baseline still earns 79% of the maximum, and why XGBoost reaches 93% despite an error of 16 €/MWh.
+
+**Possible next steps:** train on more years, add gas and CO2 prices, and use weather forecasts that are available before the auction.
+
 ## First insight: prices follow the weekly routine
 ![Average price by hour of day, workdays vs. weekends and holidays](price_profile.png)
 
@@ -103,14 +111,14 @@ python batterie.py                # battery dispatch (run modell.py first)
 python prognose.py                # forecast tomorrow's hourly prices (needs internet)
 python daten.py                   # optional: download prices and load/wind/solar forecasts again
 python -m pytest                  # tests, incl. check against look-ahead leakage
-jupyter notebook 01_daten.ipynb   # optional: download the data again, compute the baseline
+jupyter notebook 01_daten.ipynb   # optional: introduction, downloads the prices again
 ```
 The 2025 data is included in the repository, so only `prognose.py` needs a download.
 
 ## Project structure
 | File | Content |
 |---|---|
-| `01_daten.ipynb` | Downloads the prices, computes the baseline, saves the CSV |
+| `01_daten.ipynb` | Introduction: downloads the prices and computes the baseline |
 | `preise_2025.csv` | Hourly day-ahead prices for 2025 |
 | `features.py` | Calendar features and the price profile chart |
 | `einspeisung_2025.csv` | Hourly day-ahead load, wind and solar forecasts for 2025 |

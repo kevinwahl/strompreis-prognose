@@ -67,11 +67,13 @@ def auswertung(p, plaene):
 def grafik(p, plaene, t, datei="batterie_vergleich.png"):
     import matplotlib.pyplot as plt
 
-    blau, orange, grau, text = "#2a78d6", "#eb6834", "#b5b4ad", "#52514e"
+    # Farben wie in modell.py: jede Prognose hat ueberall dieselbe Farbe
+    farben = {"XGBoost": "#1f4e79", "Linear regression": "#d97706", "Baseline (24h)": "#a3a3a3", PERFEKT: "black"}
+    blau, grau, text = farben["XGBoost"], "#a3a3a3", "#52514e"
     fig, (a, b, c) = plt.subplots(3, 1, figsize=(10, 9), height_ratios=[2, 2, 1.2])
 
     a.barh(t.index, t["Erloes_je_Tag"], height=0.55,
-           color=[grau if i in (PERFEKT, "Baseline (24h)") else blau for i in t.index])
+           color=[farben[i] for i in t.index])
     for i, z in enumerate(t.itertuples()):
         a.text(z.Erloes_je_Tag, i, f"  {z.Erloes_je_Tag:.0f} €  ({z.Anteil_perfekt:.0%})", va="center", color=text)
     a.set_xlim(0, t["Erloes_je_Tag"].max() * 1.18)
@@ -86,13 +88,13 @@ def grafik(p, plaene, t, datei="batterie_vergleich.png"):
     tag = (je_tag - je_tag.median()).abs().idxmin()
     d = lokal.date == tag
     x = np.arange(d.sum())
-    b.step(x, p.loc[d, "preis"], where="mid", color="#0b0b0b", lw=2, label="Actual price")
+    b.step(x, p.loc[d, "preis"], where="mid", color="black", lw=2, label="Actual price")
     b.step(x, p.loc[d, "XGBoost"], where="mid", color=blau, lw=2, label="XGBoost forecast")
     b.set_title(f"A typical day ({tag}): plan made with the forecast, paid at the actual price", loc="left")
     b.set_ylabel("€/MWh")
     plan = plaene.loc[d, "XGBoost"].values
-    c.bar(x, plan.clip(min=0), width=0.8, color=orange, label="Discharge (sell)")
-    c.bar(x, plan.clip(max=0), width=0.8, color="#1baf7a", label="Charge (buy)")
+    c.bar(x, plan.clip(min=0), width=0.8, color="#1baf7a", label="Discharge (sell)")
+    c.bar(x, plan.clip(max=0), width=0.8, color="#9bb7d4", label="Charge (buy)")
     c.axhline(0, color=grau, lw=0.8)
     c.set_ylabel("MW")
     c.set_ylim(-1.15, 1.15)

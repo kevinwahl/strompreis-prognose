@@ -24,9 +24,9 @@ def add_calendar_features(df: pd.DataFrame) -> pd.DataFrame:
 
     out = df.copy()
     out["hour"] = local.hour              # 0-23
-    out["weekday"] = local.dayofweek      # 0 = Monday ... 6 = Sunday
+    out["weekday"] = local.day_of_week    # 0 = Monday ... 6 = Sunday
     out["month"] = local.month            # 1-12
-    out["is_weekend"] = (local.dayofweek >= 5).astype(int)
+    out["is_weekend"] = (local.day_of_week >= 5).astype(int)
 
     # Nationwide German public holidays (e.g. Christmas, Easter Monday).
     # Regional holidays such as Corpus Christi are left out on purpose
