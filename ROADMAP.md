@@ -1,0 +1,29 @@
+# Roadmap
+
+Small steps, each about 1-3 hours and one pull request. Every model is scored
+the same way, so the results table in the README stays a fair comparison.
+
+## Evaluation rule (applies to every step)
+- **Time-based split:** train on January-September 2025, test on October-December 2025.
+  Never shuffle: a model must not learn from the future it is supposed to predict.
+- **Metric:** mean absolute error (MAE) in €/MWh on the test period.
+- **Benchmark:** the naive forecast "price 24h earlier", scored on the same test period.
+  A model is only useful if it beats this baseline.
+
+## Steps
+
+| # | Step | What and why | Status |
+|---|---|---|---|
+| 1 | Calendar features | Hour, weekday, month, weekend, German public holidays (in local time). Demand follows daily and weekly routines, and prices follow demand. | ✅ `features.py` |
+| 2 | Wind and solar forecasts | Day-ahead forecasts of wind and solar generation for DE-LU (Energy-Charts or ENTSO-E Transparency Platform). Renewables push prices down and cause negative prices. Use *forecasts*, not actual generation: at auction time (noon the day before) the actuals are unknown. | ✅ `daten.py` |
+| 3 | Load forecast | Day-ahead load forecast (ENTSO-E). Residual load = load - wind - solar is the main price driver in merit-order logic. | ✅ `daten.py` |
+| 4 | Train/test split + baseline | Build the feature table, apply the split above, recompute the 24h baseline on the test period only. | ✅ `modell.py` |
+| 5 | Linear regression | First ML model (scikit-learn). Easy to interpret: the coefficients show how much each feature moves the price. | ✅ `modell.py` |
+| 6 | XGBoost | Gradient-boosted trees capture non-linear effects (e.g. prices drop sharply only when solar is very high). Compare MAE and feature importance with step 5. | ✅ `modell.py` |
+| 7 | Battery dispatch strategy | Use the forecast to schedule a simple battery (e.g. 1 MW / 2 MWh): charge in the cheapest hours, discharge in the most expensive. Compare revenue with perfect foresight and with the baseline forecast. | ✅ `batterie.py` |
+| 8 | Polish | Clean notebooks, final charts, README summary of results and lessons learned. | ⬜ |
+
+## Possible extras (only if time allows)
+- More training data (2023-2024), so the model sees more than one year of seasons
+- Regional holidays (e.g. Corpus Christi in BW, BY, NRW) and bridge days
+- Gas and CO2 prices as features
