@@ -18,7 +18,7 @@ def _get(pfad, **params):
     """GET mit Wiederholung bei Zeitueberschreitung, Rate-Limit (429) und Serverfehlern."""
     for versuch in range(6):
         try:
-            r = requests.get(f"{API}/{pfad}", params=params, timeout=30)
+            r = requests.get(f"{API}/{pfad}", params=params, timeout=60)
             if r.status_code != 429 and r.status_code < 500:
                 r.raise_for_status()
                 return r.json()

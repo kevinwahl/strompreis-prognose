@@ -2,6 +2,7 @@
 import numpy as np
 import pandas as pd
 
+import daten
 from daten import lade_historie
 from modell import EXOGEN, merkmale, trainieren
 from prognose import prognose
@@ -49,3 +50,24 @@ def test_training_nur_mit_frueheren_tagen_und_neuere_zaehlen_mehr():
     assert m.index.min() >= pd.Timestamp("2016-05-31 22:00")  # 10 Jahre
     assert (np.diff(m.gewicht) >= 0).all()
     assert np.isclose(m.gewicht[-24 * 365 - 1] / m.gewicht[-1], 0.5, atol=0.01)
+
+
+def test_historie_wird_nahtlos_ergaenzt(monkeypatch):
+    """Ohne Internet: die API wird durch gespeicherte Werte ersetzt."""
+    voll = lade_historie()
+
+    def ausschnitt(start, end):
+        a, b = (pd.Timestamp(t).tz_localize("Europe/Berlin").tz_convert("UTC").tz_localize(None)
+                for t in (start, pd.Timestamp(end) + pd.Timedelta(days=1)))
+        return voll[(voll.index >= a) & (voll.index < b)]
+
+    gekuerzt = voll[voll.index < "2026-12-20 23:00"]  # gespeichert bis einschliesslich 20.12.
+    monkeypatch.setattr(daten, "lade_historie", lambda: gekuerzt)
+    monkeypatch.setattr(daten, "lade_preise", lambda a, b: ausschnitt(a, b)["preis"])
+    monkeypatch.setattr(daten, "lade_prognosen", lambda a, b: ausschnitt(a, b)[EXOGEN])
+
+    df = daten.aktuelle_historie(preise_bis="2026-12-22", prognosen_bis="2026-12-23")
+    pd.testing.assert_frame_equal(df[EXOGEN], voll[EXOGEN], check_freq=False)
+    assert df["preis"].isna().sum() == 24  # Zieltag hat noch keinen Preis
+    p = prognose(df["preis"].dropna(), df[EXOGEN], "2026-12-23")
+    assert len(p) == 24 and p.notna().all()
