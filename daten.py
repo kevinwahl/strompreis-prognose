@@ -32,8 +32,14 @@ def _stuendlich(sekunden, werte, name):
 
 
 def lade_preise(start, end):
-    d = _get("price", bzn="DE-LU", start=start, end=end)
-    return _stuendlich(d["unix_seconds"], d["price"], "preis")
+    """Preise in €/MWh. Vor dem 1.10.2018 gilt die damalige Gebotszone DE-AT-LU."""
+    start, end = f"{pd.Timestamp(start):%Y-%m-%d}", f"{pd.Timestamp(end):%Y-%m-%d}"
+    teile = []
+    for zone, a, b in [("DE-AT-LU", start, min(end, "2018-09-30")), ("DE-LU", max(start, "2018-10-01"), end)]:
+        if a <= b:
+            d = _get("price", bzn=zone, start=a, end=b)
+            teile.append(_stuendlich(d["unix_seconds"], d["price"], "preis"))
+    return pd.concat(teile)
 
 
 def lade_prognosen(start, end):
