@@ -1,6 +1,6 @@
 """Merkmale, Modelle und Backtest fuer die Day-Ahead-Preisprognose DE-LU.
 
-    python modell.py      # Auswertung 2025, schreibt ergebnisse.csv und prognose_vergleich.png
+    python modell.py      # Auswertung 2025, schreibt ergebnisse*.csv und prognose_vergleich.png
 
 Hauptauswertung: Training Januar-September 2025, Test Oktober-Dezember 2025, nie gemischt.
 Zusaetzlich: Backtest ab April mit woechentlich neu trainierten Modellen (wie im Betrieb).
@@ -170,8 +170,8 @@ if __name__ == "__main__":
         print(f"\n{titel} {beginn} ({len(p)} Stunden)")
         print(kennzahlen(p).to_string(formatters={"MAE vs. Baseline": "{:+.0%}".format},
                                       float_format="{:.1f}".format))
+        p.round(2).to_csv("ergebnisse_rollierend.csv" if schritt else "ergebnisse.csv")
         if schritt is None:
-            p.round(2).to_csv("ergebnisse.csv")
             grafik(p)
     print("\nWichtigste Merkmale XGBoost (Anstieg des MAE in €/MWh):")
     print(wichtigkeit(X, preis).head(8).round(1).to_string())

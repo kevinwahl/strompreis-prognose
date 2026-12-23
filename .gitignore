@@ -1,5 +1,5 @@
 .venv/
 __pycache__/
 .ipynb_checkpoints/
-ergebnisse.csv
+ergebnisse*.csv
 prognose_20*.csv

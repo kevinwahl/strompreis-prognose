@@ -40,11 +40,25 @@ Residual load (load minus wind and solar) is by far the most important feature. 
 
 **Limitation:** the official wind and solar forecasts are usually published on the evening before delivery, after the 12:00 auction. The results therefore show how well prices can be explained with day-ahead information; bidding before the auction would need an earlier weather forecast.
 
+## Battery dispatch
+A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and paid at the actual prices. A mixed-integer optimization finds the best schedule.
+
+| Schedule based on | Revenue per day, Oct-Dec 2025 | Share of perfect foresight | With weekly retraining, Apr-Dec 2025 |
+|---|---|---|---|
+| Perfect foresight (upper limit) | 170 € | 100% | 259 € (100%) |
+| **XGBoost** | **158 €** | **93%** | **249 € (96%)** |
+| Linear regression | 145 € | 85% | 243 € (94%) |
+| Baseline: same hour yesterday | 134 € | 79% | 227 € (88%) |
+
+![Battery dispatch](batterie_vergleich.png)
+
+**Assumptions:** 90% round-trip efficiency, empty at the start and end of each day, day-ahead market only, no influence on the price. Battery wear (about 1.8 cycles per day), grid fees and trading fees are not included, so this is gross revenue, not profit. The limitation on forecast timing above applies here too.
+
 ## Roadmap
 - [x] Load data, baseline forecast
 - [x] Features: hour, weekday, wind and solar forecast, load
 - [x] ML models and comparison
-- [ ] Battery dispatch strategy based on the forecast
+- [x] Battery dispatch strategy based on the forecast
 
 ## How to run
 ```bash
@@ -54,9 +68,10 @@ pip install -r requirements.txt
 jupyter notebook 01_daten.ipynb # load data + baseline
 python plot_preise.py           # recreate price_2025.png
 python daten.py                 # download prices and load/wind/solar forecasts (CSVs are included)
-python modell.py                # evaluation, writes ergebnisse.csv and prognose_vergleich.png
+python modell.py                # evaluation, writes ergebnisse*.csv and prognose_vergleich.png
+python batterie.py              # battery dispatch (run modell.py first)
 python prognose.py              # forecast tomorrow's 24 hourly prices
-python -m pytest test_modell.py # tests, incl. check against look-ahead leakage
+python -m pytest                # tests, incl. check against look-ahead leakage
 ```
 
 ## Tech

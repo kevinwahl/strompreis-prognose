@@ -6,3 +6,4 @@ scikit-learn
 xgboost
 holidays
 pytest
+scipy
