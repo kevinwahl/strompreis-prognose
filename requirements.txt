@@ -4,3 +4,6 @@ requests
 holidays
 jupyter
 scikit-learn
+xgboost
+pytest
+scipy

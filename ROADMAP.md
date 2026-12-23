@@ -15,12 +15,12 @@ the same way, so the results table in the README stays a fair comparison.
 | # | Step | What and why | Status |
 |---|---|---|---|
 | 1 | Calendar features | Hour, weekday, month, weekend, German public holidays (in local time). Demand follows daily and weekly routines, and prices follow demand. | ✅ `features.py` |
-| 2 | Wind and solar forecasts | Day-ahead forecasts of wind and solar generation for DE-LU (Energy-Charts or ENTSO-E Transparency Platform). Renewables push prices down and cause negative prices. Use *forecasts*, not actual generation: at auction time (noon the day before) the actuals are unknown. | ⬜ |
-| 3 | Load forecast | Day-ahead load forecast (ENTSO-E). Residual load = load - wind - solar is the main price driver in merit-order logic. | ⬜ |
-| 4 | Train/test split + baseline | Build the feature table, apply the split above, recompute the 24h baseline on the test period only. | ⬜ |
-| 5 | Linear regression | First ML model (scikit-learn). Easy to interpret: the coefficients show how much each feature moves the price. | ⬜ |
-| 6 | XGBoost | Gradient-boosted trees capture non-linear effects (e.g. prices drop sharply only when solar is very high). Compare MAE and feature importance with step 5. | ⬜ |
-| 7 | Battery dispatch strategy | Use the forecast to schedule a simple battery (e.g. 1 MW / 2 MWh): charge in the cheapest hours, discharge in the most expensive. Compare revenue with perfect foresight and with the baseline forecast. | ⬜ |
+| 2 | Wind and solar forecasts | Day-ahead forecasts of wind and solar generation for DE-LU (Energy-Charts or ENTSO-E Transparency Platform). Renewables push prices down and cause negative prices. Use *forecasts*, not actual generation: at auction time (noon the day before) the actuals are unknown. | ✅ `daten.py` |
+| 3 | Load forecast | Day-ahead load forecast (ENTSO-E). Residual load = load - wind - solar is the main price driver in merit-order logic. | ✅ `daten.py` |
+| 4 | Train/test split + baseline | Build the feature table, apply the split above, recompute the 24h baseline on the test period only. | ✅ `modell.py` |
+| 5 | Linear regression | First ML model (scikit-learn). Easy to interpret: the coefficients show how much each feature moves the price. | ✅ `modell.py` |
+| 6 | XGBoost | Gradient-boosted trees capture non-linear effects (e.g. prices drop sharply only when solar is very high). Compare MAE and feature importance with step 5. | ✅ `modell.py` |
+| 7 | Battery dispatch strategy | Use the forecast to schedule a simple battery (e.g. 1 MW / 2 MWh): charge in the cheapest hours, discharge in the most expensive. Compare revenue with perfect foresight and with the baseline forecast. | ✅ `batterie.py` |
 | 8 | Polish | Clean notebooks, final charts, README summary of results and lessons learned. | ⬜ |
 
 ## Possible extras (only if time allows)

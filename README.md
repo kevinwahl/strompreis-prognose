@@ -2,7 +2,7 @@
 
 Forecasting hourly day-ahead electricity prices for the German-Luxembourg bidding zone with Python and machine learning.
 
-**Status (December 2026):** data, baseline and calendar features are done. Wind, solar and load features come next, followed by the first models.
+**Status (December 2026):** forecast models and battery dispatch are done. On October-December 2025, XGBoost cuts the baseline error by 37%, and a battery scheduled with it earns 93% of the maximum possible revenue.
 
 ![Hourly and daily average day-ahead price in 2025](price_2025.png)
 
@@ -16,39 +16,75 @@ A good forecast of these prices helps to:
 
 ## Approach
 1. **Baseline:** predict that each hour costs the same as 24 hours earlier. A model is only useful if it beats this.
-2. **Features:** add what drives the price. Calendar features are done; day-ahead forecasts of wind, solar and load are planned.
-3. **Models (planned):** linear regression first because it is easy to interpret, then XGBoost to capture non-linear effects.
-4. **Application (planned):** use the forecast to schedule a battery and compare its revenue with perfect foresight.
+2. **Features:** add what drives the price. These are past prices, the calendar, and day-ahead forecasts of wind, solar and load.
+3. **Models:** linear regression first because it is easy to interpret, then XGBoost to capture non-linear effects.
+4. **Application:** use the forecast to schedule a battery and compare its revenue with perfect foresight.
 
-**Evaluation:** models will be trained on January-September 2025 and tested on October-December 2025. The data is never shuffled, because a model must not learn from the future it is supposed to predict.
+**Evaluation:** models are trained on January-September 2025 and tested on October-December 2025. The data is never shuffled, because a model must not learn from the future it is supposed to predict.
 
 ## Results
-| Model | MAE (€/MWh) | Evaluated on |
-|---|---|---|
-| Baseline: price 24 hours earlier | 25.9 | full year 2025 |
-| Linear regression | planned | Oct-Dec 2025 |
-| XGBoost | planned | Oct-Dec 2025 |
+**Main evaluation:** trained on January-September 2025, tested on October-December 2025 (never shuffled).
 
-MAE is the mean absolute error, i.e. how far the forecast is off on average. The baseline will be recalculated on October-December 2025, so that all models are compared on the same period.
+| Model | MAE (€/MWh) | RMSE (€/MWh) | MAE vs. baseline |
+|---|---|---|---|
+| Baseline: same hour yesterday | 25.7 | 40.2 | |
+| Linear regression (ridge, one model per hour) | 18.5 | 25.9 | -28% |
+| **XGBoost** | **16.1** | **24.0** | **-37%** |
+
+**With weekly retraining** (as in real operation), tested on April-December 2025:
+
+| Model | MAE (€/MWh) | RMSE (€/MWh) | MAE vs. baseline |
+|---|---|---|---|
+| Baseline: same hour yesterday | 24.8 | 38.6 | |
+| Linear regression | 14.5 | 21.8 | -42% |
+| **XGBoost** | **11.8** | **20.0** | **-52%** |
+
+Residual load (load minus wind and solar) is by far the most important feature. Without the load, wind and solar forecasts, XGBoost only reaches 19.6 €/MWh in the main evaluation.
+
+![Backtest](prognose_vergleich.png)
+
+MAE is the mean absolute error, i.e. how far the forecast is off on average.
+
+## Model
+- **Prices:** same hour 1, 2, 3 and 7 days ago; yesterday's mean, min, max and last hour; 7-day mean
+- **Calendar:** hour, weekday, public holidays, season (German local time, including clock changes)
+- **Day-ahead forecasts:** load, wind, solar and the resulting residual load
+
+**Limitation:** the official wind and solar forecasts are usually published on the evening before delivery, after the 12:00 auction. The results therefore show how well prices can be explained with day-ahead information; bidding before the auction would need an earlier weather forecast.
+
+## Battery dispatch
+A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and paid at the actual prices. A mixed-integer optimization finds the best schedule.
+
+| Schedule based on | Revenue per day, Oct-Dec 2025 | Share of perfect foresight | With weekly retraining, Apr-Dec 2025 |
+|---|---|---|---|
+| Perfect foresight (upper limit) | 170 € | 100% | 259 € (100%) |
+| **XGBoost** | **158 €** | **93%** | **249 € (96%)** |
+| Linear regression | 145 € | 85% | 243 € (94%) |
+| Baseline: same hour yesterday | 134 € | 79% | 227 € (88%) |
+
+![Battery dispatch](batterie_vergleich.png)
+
+**Assumptions:** 90% round-trip efficiency, empty at the start and end of each day, day-ahead market only, no influence on the price. Battery wear (about 1.8 cycles per day), grid fees and trading fees are not included, so this is gross revenue, not profit. The limitation on forecast timing above applies here too.
 
 ## First insight: prices follow the weekly routine
 ![Average price by hour of day, workdays vs. weekends and holidays](price_profile.png)
 
 On workdays, prices peak in the morning and in the evening. On weekends and public holidays the morning peak disappears, and the midday low falls to about 21 €/MWh, compared with 57 €/MWh on workdays. The likely reason: demand is lower on these days, while solar generation is the same.
 
-`features.py` therefore adds hour, weekday, month, weekend and nationwide public holidays, all in local time (Europe/Berlin).
+`features.py` shows this effect. The models in `modell.py` therefore use hour, weekday and nationwide public holidays, all in local time (Europe/Berlin).
 
 ## Data
 - **Source:** [Energy-Charts API](https://api.energy-charts.info/) (Fraunhofer ISE). Price data: Bundesnetzagentur | SMARD.de, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **File:** `preise_2025.csv` with 8,760 hourly values. `zeit` is the start of the hour in UTC, `preis` is the price in €/MWh.
+- **Forecasts:** `einspeisung_2025.csv` with hourly day-ahead forecasts of load, onshore wind, offshore wind and solar for Germany in MW, from the same API.
 - **Processing:** the auction switched from hourly to 15-minute prices for delivery from 1 October 2025. These are averaged to hourly values.
 
 ## Roadmap
 - [x] Load data, baseline forecast
 - [x] Calendar features
-- [ ] Wind, solar and load forecasts as features
-- [ ] Linear regression and XGBoost with a time-based train/test split
-- [ ] Battery dispatch strategy based on the forecast
+- [x] Wind, solar and load forecasts as features
+- [x] Linear regression and XGBoost with a time-based train/test split
+- [x] Battery dispatch strategy based on the forecast
 
 Details for each step: [ROADMAP.md](ROADMAP.md)
 
@@ -62,9 +98,14 @@ pip install -r requirements.txt
 
 python plot_preise.py             # recreate price_2025.png
 python features.py                # build calendar features, recreate price_profile.png
+python modell.py                  # evaluate the models, recreate prognose_vergleich.png
+python batterie.py                # battery dispatch (run modell.py first)
+python prognose.py                # forecast tomorrow's hourly prices (needs internet)
+python daten.py                   # optional: download prices and load/wind/solar forecasts again
+python -m pytest                  # tests, incl. check against look-ahead leakage
 jupyter notebook 01_daten.ipynb   # optional: download the data again, compute the baseline
 ```
-The price data is included in the repository, so both scripts work without a download.
+The 2025 data is included in the repository, so only `prognose.py` needs a download.
 
 ## Project structure
 | File | Content |
@@ -72,11 +113,17 @@ The price data is included in the repository, so both scripts work without a dow
 | `01_daten.ipynb` | Downloads the prices, computes the baseline, saves the CSV |
 | `preise_2025.csv` | Hourly day-ahead prices for 2025 |
 | `features.py` | Calendar features and the price profile chart |
+| `einspeisung_2025.csv` | Hourly day-ahead load, wind and solar forecasts for 2025 |
+| `daten.py` | Downloads prices and forecasts |
+| `modell.py` | Model features, linear regression, XGBoost, evaluation |
+| `prognose.py` | Price forecast for tomorrow |
+| `batterie.py` | Battery dispatch strategy |
+| `test_modell.py`, `test_batterie.py` | Tests |
 | `plot_preise.py` | Price chart for 2025 |
 | `ROADMAP.md` | Planned steps and evaluation rules |
 
 ## Tech
-Python, pandas, matplotlib, Jupyter. Planned: scikit-learn, XGBoost.
+Python, pandas, scikit-learn, XGBoost, SciPy, matplotlib, Jupyter
 
 ## Author
 Kevin Wahl, MSc student in Sustainable Electrical Energy Supply, University of Stuttgart
