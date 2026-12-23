@@ -7,21 +7,35 @@ Prices swing from below -200 €/MWh on sunny spring days to over 500 €/MWh du
 
 ## Data
 - Day-ahead prices 2025 from the [Energy-Charts API](https://api.energy-charts.info/) (Fraunhofer ISE)
+- Day-ahead forecasts of load, onshore/offshore wind and solar for Germany from the same API
 - Resampled to hourly values (timestamps in UTC; quarter-hourly prices from Oct 2025 are averaged)
 
 ![Price 2025](price_2025.png)
 
 ## Results
-| Model | MAE (€/MWh) |
-|---|---|
-| Baseline: price 24h earlier | 25.9 |
-| Linear regression | coming soon |
-| XGBoost | coming soon |
+Backtest from 1 April to 31 December 2025 (6,601 hours). Models are retrained every week using only earlier data.
+
+| Model | MAE (€/MWh) | RMSE (€/MWh) | MAE vs. baseline |
+|---|---|---|---|
+| Baseline: same hour yesterday | 24.8 | 38.6 | |
+| Linear regression (ridge, one model per hour) | 14.5 | 21.8 | -42% |
+| **XGBoost** | **11.8** | **20.0** | **-52%** |
+
+Without the load, wind and solar forecasts, XGBoost only reaches 18.4 €/MWh. (The baseline over the full year is 25.9 €/MWh.)
+
+![Backtest](prognose_vergleich.png)
+
+## Model
+- **Prices:** same hour 1, 2, 3 and 7 days ago; yesterday's mean, min, max and last hour; 7-day mean
+- **Calendar:** hour, weekday, public holidays, season (German local time, including clock changes)
+- **Day-ahead forecasts:** load, wind, solar and the resulting residual load
+
+**Limitation:** the official wind and solar forecasts are usually published on the evening before delivery, after the 12:00 auction. The results therefore show how well prices can be explained with day-ahead information; bidding before the auction would need an earlier weather forecast.
 
 ## Roadmap
 - [x] Load data, baseline forecast
-- [ ] Features: hour, weekday, wind and solar forecast, load
-- [ ] ML models and comparison
+- [x] Features: hour, weekday, wind and solar forecast, load
+- [x] ML models and comparison
 - [ ] Battery dispatch strategy based on the forecast
 
 ## How to run
@@ -31,10 +45,14 @@ python -m venv .venv
 pip install -r requirements.txt
 jupyter notebook 01_daten.ipynb # load data + baseline
 python plot_preise.py           # recreate price_2025.png
+python daten.py                 # download prices and load/wind/solar forecasts (CSVs are included)
+python modell.py                # backtest, writes ergebnisse.csv and prognose_vergleich.png
+python prognose.py              # forecast tomorrow's 24 hourly prices
+python -m pytest test_modell.py # tests, incl. check against look-ahead leakage
 ```
 
 ## Tech
-Python, pandas, scikit-learn, matplotlib, Jupyter
+Python, pandas, scikit-learn, XGBoost, matplotlib, Jupyter
 
 ## Author
 Kevin Wahl, MSc Sustainable Electrical Energy Supply, University of Stuttgart

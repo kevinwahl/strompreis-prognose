@@ -3,3 +3,6 @@ matplotlib
 requests
 jupyter
 scikit-learn
+xgboost
+holidays
+pytest
