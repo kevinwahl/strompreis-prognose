@@ -54,7 +54,8 @@ def test_training_nur_mit_frueheren_tagen_und_neuere_zaehlen_mehr():
 
 def test_historie_wird_nahtlos_ergaenzt(monkeypatch):
     """Ohne Internet: die API wird durch gespeicherte Werte ersetzt."""
-    voll = lade_historie()
+    # Fixed end date, so the test still passes after daten.py has added newer days.
+    voll = lade_historie().loc[:"2026-12-23 22:00"]
 
     def ausschnitt(start, end):
         a, b = (pd.Timestamp(t).tz_localize("Europe/Berlin").tz_convert("UTC").tz_localize(None)

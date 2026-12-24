@@ -73,7 +73,7 @@ A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and pa
 
 ## Lessons learned
 - **Residual load drives the price.** Load minus wind and solar is by far the most important feature.
-- **More history helps, but only if recent data counts more.** On the validation period, 1 year of data gave an error of 15.0 €/MWh, 9 years with equal weights 14.9, and 9 years with a one-year half-life 14.0. On both tests the gain is larger (17.8 to 12.2 and 24.0 to 19.3 €/MWh).
+- **More than one year of history helps, and weighting recent data more helps further.** On the validation period, 1 year of data gave an error of 15.0 €/MWh, 9 years with equal weights 14.9, and 9 years with a one-year half-life 14.0. On both tests the gain is larger (17.8 to 12.2 and 24.0 to 19.3 €/MWh). Much of it already comes from the second year: 2 years with equal weights reach 11.2 on October-December 2025, better than the 10-year model, but 21.3 on 2026, where 10 years is better. The settings were not changed after seeing these test results, because that would make the tests unfair.
 - **Price spikes remain hard.** In 2026, XGBoost is off by 40 €/MWh on average above 200 €/MWh, and mostly too low.
 - **A battery needs the right order of hours, not the exact price.** The longer history makes the price forecast much better, but changes battery revenue by less than 2 percentage points. Even the simple baseline earns 79-86% of the maximum.
 
