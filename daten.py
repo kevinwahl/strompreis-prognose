@@ -1,27 +1,32 @@
 """Laedt Day-Ahead-Preise sowie Last-, Wind- und Solarprognosen von Energy-Charts.
 
-    python daten.py                                   # Jahr 2025 -> preise_2025.csv, einspeisung_2025.csv
-    python daten.py --start 2026-01-01 --end 2026-06-30 --name 2026h1
+    python daten.py       # ergaenzt historie.csv.gz (ab 2016) bis heute
+
+Die API ist kostenlos und braucht keinen Schluessel.
 """
-import argparse
 import time
 
 import pandas as pd
 import requests
 
+HISTORIE = "historie.csv.gz"
 API = "https://api.energy-charts.info"
 PROGNOSEN = ["load", "wind_onshore", "wind_offshore", "solar"]
 
 
 def _get(pfad, **params):
-    """GET mit Wiederholung bei Rate-Limit (429) und Serverfehlern."""
+    """GET mit Wiederholung bei Zeitueberschreitung, Rate-Limit (429) und Serverfehlern."""
     for versuch in range(6):
-        r = requests.get(f"{API}/{pfad}", params=params, timeout=60)
-        if r.status_code != 429 and r.status_code < 500:
-            break
-        time.sleep(5 * 2**versuch)
-    r.raise_for_status()
-    return r.json()
+        try:
+            r = requests.get(f"{API}/{pfad}", params=params, timeout=60)
+            if r.status_code != 429 and r.status_code < 500:
+                r.raise_for_status()
+                return r.json()
+            fehler = f"HTTP {r.status_code}"
+        except (requests.Timeout, requests.ConnectionError) as e:
+            fehler = type(e).__name__
+        time.sleep(3 * 2**versuch)
+    raise SystemExit(f"Energy-Charts antwortet nicht ({fehler}). Bitte spaeter noch einmal versuchen.")
 
 
 def _stuendlich(sekunden, werte, name):
@@ -32,8 +37,14 @@ def _stuendlich(sekunden, werte, name):
 
 
 def lade_preise(start, end):
-    d = _get("price", bzn="DE-LU", start=start, end=end)
-    return _stuendlich(d["unix_seconds"], d["price"], "preis")
+    """Preise in €/MWh. Vor dem 1.10.2018 gilt die damalige Gebotszone DE-AT-LU."""
+    start, end = f"{pd.Timestamp(start):%Y-%m-%d}", f"{pd.Timestamp(end):%Y-%m-%d}"
+    teile = []
+    for zone, a, b in [("DE-AT-LU", start, min(end, "2018-09-30")), ("DE-LU", max(start, "2018-10-01"), end)]:
+        if a <= b:
+            d = _get("price", bzn=zone, start=a, end=b)
+            teile.append(_stuendlich(d["unix_seconds"], d["price"], "preis"))
+    return pd.concat(teile)
 
 
 def lade_prognosen(start, end):
@@ -47,12 +58,29 @@ def lade_prognosen(start, end):
     return pd.concat(spalten, axis=1)
 
 
+def lade_historie():
+    """Gespeicherte Stundenwerte: Preis (€/MWh) und Prognosen (MW), Index in UTC."""
+    return pd.read_csv(HISTORIE, parse_dates=["zeit"], index_col="zeit")
+
+
+def aktuelle_historie(preise_bis, prognosen_bis):
+    """Historie plus alle fehlenden Tage bis einschliesslich der angegebenen Liefertage."""
+    df = lade_historie()
+    neu = (df.index[-1].tz_localize("UTC").tz_convert("Europe/Berlin") + pd.Timedelta(hours=1)).tz_localize(None)
+    teile = []
+    if neu <= pd.Timestamp(preise_bis):
+        teile.append(lade_preise(neu, preise_bis))
+    if neu <= pd.Timestamp(prognosen_bis):
+        teile.append(lade_prognosen(f"{neu:%Y-%m-%d}", f"{pd.Timestamp(prognosen_bis):%Y-%m-%d}"))
+    if not teile:
+        return df
+    neue = pd.concat(teile, axis=1).reindex(columns=df.columns)
+    return pd.concat([df, neue]).rename_axis("zeit")
+
+
 if __name__ == "__main__":
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    p.add_argument("--start", default="2025-01-01")
-    p.add_argument("--end", default="2025-12-31")
-    p.add_argument("--name", default="2025", help="Endung der CSV-Dateien")
-    a = p.parse_args()
-    for datei, df in [("preise", lade_preise(a.start, a.end)), ("einspeisung", lade_prognosen(a.start, a.end))]:
-        df.to_csv(f"{datei}_{a.name}.csv")
-        print(f"{datei}_{a.name}.csv: {len(df)} Stunden, fehlende Werte: {int(df.isna().sum().sum())}")
+    heute = pd.Timestamp.now("Europe/Berlin").tz_localize(None).normalize()
+    alt, df = len(lade_historie()), aktuelle_historie(heute, heute)
+    df.round(2).to_csv(HISTORIE, compression={"method": "gzip", "mtime": 0})
+    print(f"{HISTORIE}: {len(df)} Stunden ({len(df) - alt} neu) bis {df.index[-1]} UTC, "
+          f"fehlende Werte: {int(df.isna().sum().sum())}")

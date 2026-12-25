@@ -4,7 +4,7 @@ Small steps, each about 1-3 hours and one pull request. Every model is scored
 the same way, so the results table in the README stays a fair comparison.
 
 ## Evaluation rule (applies to every step)
-- **Time-based split:** train on January-September 2025, test on October-December 2025.
+- **Time-based split:** train on data up to September 2025 (originally January-September 2025), test on October-December 2025.
   Never shuffle: a model must not learn from the future it is supposed to predict.
 - **Metric:** mean absolute error (MAE) in €/MWh on the test period.
 - **Benchmark:** the naive forecast "price 24h earlier", scored on the same test period.
@@ -24,6 +24,6 @@ the same way, so the results table in the README stays a fair comparison.
 | 8 | Polish | Clean notebooks, final charts, README summary of results and lessons learned. | ✅ |
 
 ## Possible extras (only if time allows)
-- More training data (2023-2024), so the model sees more than one year of seasons
+- ✅ More training data (since 2016), with recent years weighted more
 - Regional holidays (e.g. Corpus Christi in BW, BY, NRW) and bridge days
 - Gas and CO2 prices as features

@@ -1,9 +1,14 @@
-"""Merkmale, Modelle und Backtest fuer die Day-Ahead-Preisprognose DE-LU.
+"""Merkmale, Modelle und Auswertung fuer die Day-Ahead-Preisprognose DE-LU.
 
-    python modell.py      # Auswertung 2025, schreibt ergebnisse*.csv und prognose_vergleich.png
+    python modell.py      # dauert einige Minuten, schreibt ergebnisse*.csv und prognose_vergleich.png
 
-Hauptauswertung: Training Januar-September 2025, Test Oktober-Dezember 2025, nie gemischt.
-Zusaetzlich: Backtest ab April mit woechentlich neu trainierten Modellen (wie im Betrieb).
+Training: bis zu 10 Jahre Historie. Neuere Daten zaehlen mehr, weil sich das Preisniveau stark
+aendert (2020: 30 €/MWh, 2022: 235 €/MWh). Das Gewicht halbiert sich mit jedem Jahr Alter.
+Laenge und Halbwertszeit wurden auf Oktober 2024 bis September 2025 ausgewaehlt, also vor den Tests.
+
+Auswertung (nie gemischt, trainiert wird immer nur mit frueheren Tagen):
+1. Training bis September 2025, Test Oktober-Dezember 2025.
+2. Test auf 2026, Modelle alle 4 Wochen neu trainiert (wie im Betrieb).
 
 Am Vortag (D-1) werden alle Stunden des Liefertags D auf einmal vorhergesagt. Genutzt werden
 nur Preise bis einschliesslich D-1 und die Day-Ahead-Prognosen fuer Last, Wind und Solar.
@@ -11,8 +16,6 @@ Achtung: Die offiziellen Wind-/Solarprognosen erscheinen meist erst am Abend von
 der Auktion (12 Uhr). Wer vor der Auktion handeln will, braucht eine fruehere Wetterprognose.
 Liefertage und Stunden sind deutsche Ortszeit.
 """
-from pathlib import Path
-
 import holidays
 import numpy as np
 import pandas as pd
@@ -22,16 +25,18 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
 
+from daten import lade_historie
+
 EXOGEN = ["load", "wind_onshore", "wind_offshore", "solar"]
-TESTBEGINN = "2025-10-01"
-BACKTEST_BEGINN = "2025-04-01"
+JAHRE = 10            # Laenge der Trainingshistorie
+HALBWERTSZEIT = 1.0   # Jahre
+AUSWERTUNGEN = [("Training bis Sep 2025, Test Okt-Dez 2025", "2025-10-01", "2025-12-31", None, "ergebnisse.csv"),
+                ("Alle 4 Wochen neu trainiert, Test 2026", "2026-01-01", None, 28, "ergebnisse_2026.csv")]
 
 
-def lade_csv(name="2025"):
-    preis = pd.read_csv(f"preise_{name}.csv", parse_dates=["zeit"], index_col="zeit")["preis"]
-    datei = Path(f"einspeisung_{name}.csv")
-    exo = pd.read_csv(datei, parse_dates=["zeit"], index_col="zeit") if datei.exists() else None
-    return preis, exo
+def liefertag(index):
+    """Deutscher Kalendertag zu einem UTC-Index."""
+    return index.tz_localize("UTC").tz_convert("Europe/Berlin").tz_localize(None).normalize()
 
 
 def merkmale(preis, exo=None):
@@ -72,10 +77,11 @@ def merkmale(preis, exo=None):
 class LineareRegression:
     """Eine Ridge-Regression je Tagesstunde (leicht regularisierte lineare Regression)."""
 
-    def fit(self, X, y):
+    def fit(self, X, y, sample_weight):
         self.modelle = {
             h: make_pipeline(StandardScaler(), RidgeCV(np.logspace(-1, 3, 13))).fit(
-                X[X["stunde"] == h].drop(columns="stunde"), y[X["stunde"] == h])
+                X[X["stunde"] == h].drop(columns="stunde"), y[X["stunde"] == h],
+                ridgecv__sample_weight=sample_weight[X["stunde"] == h])
             for h in range(24)}
         return self
 
@@ -93,26 +99,32 @@ def xgboost_modell():
                         random_state=0, n_jobs=-1)
 
 
-MODELLE = {"Linear regression": LineareRegression, "XGBoost": xgboost_modell}
+# Name: (Modell, Jahre Historie, Halbwertszeit)
+MODELLE = {"Linear regression": (LineareRegression, JAHRE, HALBWERTSZEIT),
+           "XGBoost (1 year)": (xgboost_modell, 1, None),
+           "XGBoost": (xgboost_modell, JAHRE, HALBWERTSZEIT)}
 
 
-def auswerten(X, y, testbeginn, schritt=None):
-    """Test ab `testbeginn`, trainiert wird nur mit frueheren Tagen.
+def trainieren(bauen, X, y, start, jahre=JAHRE, halbwertszeit=HALBWERTSZEIT):
+    """Trainiert mit den letzten `jahre` Jahren vor dem Liefertag `start`."""
+    start, tag = pd.Timestamp(start), liefertag(X.index)
+    train = (tag < start) & (tag >= start - pd.DateOffset(years=jahre)) & X.notna().all(axis=1) & y.notna()
+    alter = np.asarray((start - tag[train]).days) / 365
+    gewicht = 0.5 ** (alter / halbwertszeit) if halbwertszeit else np.ones(train.sum())
+    return bauen().fit(X[train], y[train], sample_weight=gewicht)
 
-    Ohne `schritt` wird einmal trainiert, sonst alle `schritt` Tage neu.
-    """
-    ok = X.notna().all(axis=1) & y.notna()
-    X, y = X[ok], y[ok]
-    tag = X.index.tz_localize("UTC").tz_convert("Europe/Berlin").tz_localize(None).normalize()
-    schritt = schritt or (tag.max() - pd.Timestamp(testbeginn)).days + 1
+
+def auswerten(X, y, beginn, ende=None, schritt=None):
+    """Prognosen fuer `beginn` bis `ende`. Ohne `schritt` einmal trainiert, sonst alle `schritt` Tage neu."""
+    tag, ok = liefertag(X.index), X.notna().all(axis=1) & y.notna()
+    beginn, ende = pd.Timestamp(beginn), pd.Timestamp(ende or tag.max())
+    schritt = schritt or (ende - beginn).days + 1
     teile = []
-    for start in pd.date_range(testbeginn, tag.max(), freq=f"{schritt}D"):
-        train, test = tag < start, (tag >= start) & (tag < start + pd.Timedelta(days=schritt))
-        if not test.any():
-            continue
+    for start in pd.date_range(beginn, ende, freq=f"{schritt}D"):
+        test = ok & (tag >= start) & (tag < start + pd.Timedelta(days=schritt)) & (tag <= ende)
         p = pd.DataFrame({"preis": y[test], "Baseline (24h)": X.loc[test, "preis_d1"]})
-        for name, bauen in MODELLE.items():
-            p[name] = bauen().fit(X[train], y[train]).predict(X[test])
+        for name, (bauen, jahre, halbwertszeit) in MODELLE.items():
+            p[name] = trainieren(bauen, X, y, start, jahre, halbwertszeit).predict(X[test])
         teile.append(p)
     return pd.concat(teile)
 
@@ -124,25 +136,25 @@ def kennzahlen(p):
     return t
 
 
-def wichtigkeit(X, y, testbeginn=TESTBEGINN):
+def wichtigkeit(X, y, beginn, ende):
     """Permutationswichtigkeit: Anstieg des Test-MAE, wenn ein Merkmal zufaellig gemischt wird."""
-    ok = X.notna().all(axis=1) & y.notna()
-    train, test = ok & (X.index < testbeginn), ok & (X.index >= testbeginn)
-    r = permutation_importance(xgboost_modell().fit(X[train], y[train]), X[test], y[test],
+    tag = liefertag(X.index)
+    test = (tag >= beginn) & (tag <= ende)
+    r = permutation_importance(trainieren(xgboost_modell, X, y, beginn), X[test], y[test],
                                scoring="neg_mean_absolute_error", n_repeats=3, random_state=0)
     return pd.Series(r.importances_mean, X.columns).sort_values(ascending=False)
 
 
-def grafik(p, datei="prognose_vergleich.png"):
+def grafik(p, titel, datei="prognose_vergleich.png"):
     import matplotlib.pyplot as plt
 
-    farben = {"Baseline (24h)": "#a3a3a3", "Linear regression": "#d97706", "XGBoost": "#1f4e79"}
+    farben = {"Baseline (24h)": "#a3a3a3", "Linear regression": "#d97706", "XGBoost (1 year)": "#9bb7d4", "XGBoost": "#1f4e79"}
     fig, (a, b) = plt.subplots(2, 1, figsize=(12, 7.5), height_ratios=[3, 2])
     woche = p[p.index >= p.index.max() - pd.Timedelta(days=14)]
     a.plot(woche.index, woche["preis"], color="black", lw=1.8, label="Actual price")
     for name in ("Linear regression", "XGBoost"):
         a.plot(woche.index, woche[name], color=farben[name], lw=1.3, label=name)
-    a.set_title("Last two weeks of 2025, models trained on January-September", loc="left")
+    a.set_title(f"Last two weeks of the test, {titel}", loc="left")
     a.set_ylabel("€/MWh")
     a.margins(x=0)
     f = p.drop(columns="preis").sub(p["preis"], axis=0).abs()
@@ -153,25 +165,21 @@ def grafik(p, datei="prognose_vergleich.png"):
     b.set_xlabel("")
     for ax in (a, b):
         ax.spines[["top", "right"]].set_visible(False)
-        ax.legend(frameon=False, ncol=3, loc="upper left")
+        ax.legend(frameon=False, ncol=4, loc="upper left")
         ax.set_ylim(top=ax.get_ylim()[1] * 1.15)
     fig.tight_layout()
     fig.savefig(datei, dpi=150)
 
 
 if __name__ == "__main__":
-    preis, exo = lade_csv()
-    print("Merkmale:", "Preise + Kalender" + (" + Last/Wind/Solar" if exo is not None else
-          " (einspeisung_2025.csv fehlt, erst 'python daten.py' ausfuehren)"))
-    X = merkmale(preis, exo)
-    for titel, beginn, schritt in [("Training Jan-Sep, Test ab", TESTBEGINN, None),
-                                   ("Woechentlich neu trainiert, Test ab", BACKTEST_BEGINN, 7)]:
-        p = auswerten(X, preis, beginn, schritt)
-        print(f"\n{titel} {beginn} ({len(p)} Stunden)")
+    df = lade_historie()
+    y, X = df["preis"], merkmale(df["preis"], df[EXOGEN])
+    for titel, beginn, ende, schritt, datei in AUSWERTUNGEN:
+        p = auswerten(X, y, beginn, ende, schritt)
+        print(f"\n{titel} ({len(p)} Stunden)")
         print(kennzahlen(p).to_string(formatters={"MAE vs. Baseline": "{:+.0%}".format},
-                                      float_format="{:.1f}".format))
-        p.round(2).to_csv("ergebnisse_rollierend.csv" if schritt else "ergebnisse.csv")
-        if schritt is None:
-            grafik(p)
-    print("\nWichtigste Merkmale XGBoost (Anstieg des MAE in €/MWh):")
-    print(wichtigkeit(X, preis).head(8).round(1).to_string())
+                                      float_format="{:.1f}".format), flush=True)
+        p.round(2).to_csv(datei)
+    grafik(p, "2026, retrained every 4 weeks")
+    print("\nWichtigste Merkmale XGBoost, Okt-Dez 2025 (Anstieg des MAE in €/MWh):")
+    print(wichtigkeit(X, y, *AUSWERTUNGEN[0][1:3]).head(8).round(1).to_string())

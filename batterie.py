@@ -16,13 +16,14 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import Bounds, LinearConstraint, milp
 
+from modell import AUSWERTUNGEN
+
 LEISTUNG = 1.0        # MW, netzseitig
 KAPAZITAET = 2.0      # MWh
 WIRKUNGSGRAD = 0.90   # Hin- und Rueckweg zusammen, je zur Haelfte auf Laden und Entladen verteilt
 
 PERFEKT = "Perfect foresight"
-ZEITRAEUME = {"Training Jan-Sep, Test Okt-Dez 2025": "ergebnisse.csv",
-              "Woechentlich neu trainiert, Test Apr-Dez 2025": "ergebnisse_rollierend.csv"}
+ZEITRAEUME = {titel: datei for titel, *_, datei in AUSWERTUNGEN}
 
 
 def fahrplan(preise, leistung=LEISTUNG, kapazitaet=KAPAZITAET, wirkungsgrad=WIRKUNGSGRAD):
@@ -68,7 +69,7 @@ def grafik(p, plaene, t, datei="batterie_vergleich.png"):
     import matplotlib.pyplot as plt
 
     # Farben wie in modell.py: jede Prognose hat ueberall dieselbe Farbe
-    farben = {"XGBoost": "#1f4e79", "Linear regression": "#d97706", "Baseline (24h)": "#a3a3a3", PERFEKT: "black"}
+    farben = {"XGBoost": "#1f4e79", "XGBoost (1 year)": "#9bb7d4", "Linear regression": "#d97706", "Baseline (24h)": "#a3a3a3", PERFEKT: "black"}
     blau, grau, text = farben["XGBoost"], "#a3a3a3", "#52514e"
     fig, (a, b, c) = plt.subplots(3, 1, figsize=(10, 9), height_ratios=[2, 2, 1.2])
 
