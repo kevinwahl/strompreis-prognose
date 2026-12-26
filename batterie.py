@@ -69,7 +69,7 @@ def grafik(p, plaene, t, datei="batterie_vergleich.png"):
     import matplotlib.pyplot as plt
 
     # Farben wie in modell.py: jede Prognose hat ueberall dieselbe Farbe
-    farben = {MIX: "#1baf7a", "XGBoost": "#1f4e79", "XGBoost (relative)": "#7c5cbf", "XGBoost (1 year)": "#9bb7d4", "Linear regression": "#d97706", "Baseline (24h)": "#a3a3a3", PERFEKT: "black"}
+    farben = {MIX: "#1baf7a", "XGBoost": "#1f4e79", "XGBoost (relative)": "#7c5cbf", "XGBoost (peaks)": "#c2417a", "XGBoost (1 year)": "#9bb7d4", "Linear regression": "#d97706", "Baseline (24h)": "#a3a3a3", PERFEKT: "black"}
     gruen, grau, text = farben[MIX], "#a3a3a3", "#52514e"
     fig, (a, b, c) = plt.subplots(3, 1, figsize=(10, 9), height_ratios=[2, 2, 1.2])
 

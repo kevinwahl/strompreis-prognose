@@ -2,7 +2,7 @@
 
 Forecasting hourly day-ahead electricity prices for the German-Luxembourg bidding zone with Python and machine learning.
 
-**Status (December 2026):** forecast models and battery dispatch are done. The main model averages two XGBoost models and linear regression, trained on up to 10 years of data. It cuts the baseline error by 63% on October-December 2025 and by 60% on 2026. A battery scheduled with it earns 93-97% of the maximum possible revenue.
+**Status (December 2026):** forecast models and battery dispatch are done. The main model averages three XGBoost models and linear regression, trained on up to 10 years of data. It cuts the baseline error by 64% on October-December 2025 and by 60% on 2026. A battery scheduled with it earns 94-97% of the maximum possible revenue.
 
 ![Hourly and daily average day-ahead price in 2025](price_2025.png)
 
@@ -17,7 +17,7 @@ A good forecast of these prices helps to:
 ## Approach
 1. **Baseline:** predict that each hour costs the same as 24 hours earlier. A model is only useful if it beats this.
 2. **Features:** add what drives the price. These are past prices, the calendar, and day-ahead forecasts of wind, solar and load.
-3. **Models:** linear regression first because it is easy to interpret, then XGBoost to capture non-linear effects. The final forecast is the average of two XGBoost variants and linear regression (mix).
+3. **Models:** linear regression first because it is easy to interpret, then XGBoost to capture non-linear effects. The final forecast is the average of three XGBoost variants and linear regression (mix).
 4. **Application:** use the forecast to schedule a battery and compare its revenue with perfect foresight.
 
 **Evaluation:** models are trained on data up to September 2025 and tested on October-December 2025. A second test covers 2026, with retraining every 4 weeks. The data is never shuffled, because a model must not learn from the future it is supposed to predict.
@@ -32,7 +32,8 @@ A good forecast of these prices helps to:
 | XGBoost, only 1 year of data | 11.8 | 23.4 | -54% |
 | XGBoost, 10 years | 9.1 | 15.3 | -65% |
 | XGBoost on relative prices, 10 years | 9.8 | 19.4 | -62% |
-| **Mix of the last two and linear regression** | **9.5** | **16.4** | **-63%** |
+| XGBoost with a separate model for price spikes | 9.6 | 18.5 | -63% |
+| **Mix of the last three and linear regression** | **9.4** | **16.6** | **-64%** |
 
 **Test 2:** 1 January to 23 December 2026, retrained every 4 weeks (as in real operation).
 
@@ -43,16 +44,19 @@ A good forecast of these prices helps to:
 | XGBoost, only 1 year of data | 16.1 | 31.6 | -55% |
 | XGBoost, 10 years | 14.8 | 29.2 | -58% |
 | XGBoost on relative prices, 10 years | 14.7 | 29.5 | -59% |
-| **Mix of the last two and linear regression** | **14.0** | **27.8** | **-60%** |
+| XGBoost with a separate model for price spikes | 14.7 | 29.2 | -59% |
+| **Mix of the last three and linear regression** | **14.1** | **27.8** | **-60%** |
 
-2026 was harder to predict: prices were higher (132 €/MWh on average, 89 in 2025) and more volatile. In that year, all three models of the mix are about equally good, and their average is better than each of them.
+2026 was harder to predict: prices were higher (132 €/MWh on average, 89 in 2025) and more volatile. In that year, all four models of the mix are about equally good, and their average is better than each of them.
 
 ![Backtest](prognose_vergleich.png)
 
 MAE is the mean absolute error, i.e. how far the forecast is off on average.
 
 ## Model
-The main model is the plain average of three models: XGBoost, XGBoost on relative prices, and linear regression. The relative variant predicts how far a price is from the current price level, in units of the recent price spread. Trees cannot predict price levels they have never seen, so this helps when the level changes. On October 2023 to September 2025 the mix has an error of 10.5 €/MWh (XGBoost alone 10.9). It does not win everywhere: on October-December 2025, XGBoost alone is better.
+The main model is the plain average of four models: XGBoost, XGBoost on relative prices, XGBoost with a separate model for price spikes, and linear regression. The relative variant predicts how far a price is from the current price level, in units of the recent price spread. Trees cannot predict price levels they have never seen, so this helps when the level changes. On October 2023 to September 2025 the mix has an error of 10.5 €/MWh (XGBoost alone 10.9). It does not win everywhere: on October-December 2025, XGBoost alone is better.
+
+**Price spikes:** a small classifier estimates the risk of a spike for each hour (price more than 2 standard deviations above the mean of the last 28 days). This risk weights two models: at 20% risk, the spike model counts 20% and the normal model 80%. Adding this to the mix changes the error over all periods from 11.51 to 11.48 €/MWh, so it is practically neutral. It recognizes 393 of 709 spike hours, with 128 false alarms, but the size of a spike remains hard to predict.
 
 - **Prices:** same hour 1, 2, 3 and 7 days ago; yesterday's mean, min, max and last hour; 7-day mean
 - **Calendar:** hour, weekday, public holidays, season (German local time, including clock changes)
@@ -64,7 +68,7 @@ The main model is the plain average of three models: XGBoost, XGBoost on relativ
 
 All groups were chosen because they lowered the error on October 2023 to September 2025.
 
-**Why the fast price level was added:** on 26 December 2026 the previous mix was off by 30.6 €/MWh. Prices had fallen quickly since mid-December (gas at the TTF hub fell from about 85 to 64 €/MWh during the month), but the 28-day average still expected the old level. With the new features and the relative model, the error on that day is 21.8 €/MWh. That day prompted the search, so it is not an independent test. On the validation period the error fell from 11.5 to 10.5 €/MWh, and on 24 December to 1 January from 10.9 to 9.4 (2023) and from 9.3 to 8.9 (2024).
+**Why the fast price level was added:** on 26 December 2026 the previous mix was off by 30.6 €/MWh. Prices had fallen quickly since mid-December (gas at the TTF hub fell from about 85 to 64 €/MWh during the month), but the 28-day average still expected the old level. With the new features and the relative model, the error on that day fell to 21.8 €/MWh (22.0 with the spike model added later). That day prompted the search, so it is not an independent test. On the validation period the error fell from 11.5 to 10.5 €/MWh, and on 24 December to 1 January from 10.9 to 9.4 (2023) and from 9.3 to 8.9 (2024).
 
 **Training data:** up to 10 years before the forecast day. Price levels changed a lot (30 €/MWh on average in 2020, 235 in 2022), so recent data counts more: the weight halves with every year of age. History length and weighting were chosen on October 2024 to September 2025, before both tests.
 
@@ -76,7 +80,8 @@ A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and pa
 | Schedule based on | Revenue per day, Oct-Dec 2025 | Revenue per day, 2026 |
 |---|---|---|
 | Perfect foresight (upper limit) | 170 € (100%) | 303 € (100%) |
-| **Mix** | **158 € (93%)** | **294 € (97%)** |
+| **Mix** | **160 € (94%)** | **294 € (97%)** |
+| XGBoost with a separate model for price spikes | 160 € (94%) | 293 € (97%) |
 | XGBoost on relative prices | 159 € (94%) | 293 € (97%) |
 | XGBoost, 10 years | 158 € (93%) | 292 € (96%) |
 | XGBoost, only 1 year of data | 157 € (93%) | 291 € (96%) |
@@ -90,9 +95,9 @@ A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and pa
 ## Lessons learned
 - **Residual load drives the price.** Load minus wind and solar, and what hours with a similar residual load cost recently, are the most important features.
 - **Better use of existing data beats more data sources.** Five more groups are built into `indikatoren.py`: regional and school holidays, Austria's residual load, recent forecast errors, solar and wind expansion, and power plant output. None of them helped on October 2023 to September 2025 (tested with the previous mix, the error stayed between 11.4 and 11.6 €/MWh). They are therefore off by default and can be switched on with `--indikatoren`.
-- **Fuel prices are already in the power price.** Oil (FRED), monthly gas (FRED) and CO2 prices (EEX auctions) changed the validation error by less than 0.1 €/MWh. Daily gas prices are free only for the last 60 days, too short for a test. They are therefore not built in.
+- **Fuel prices are already in the power price.** Oil (FRED), monthly gas (FRED) and CO2 prices (EEX auctions) changed the validation error by less than 0.1 €/MWh. Daily gas prices are free only for the last 60 days, too short for a test. They are therefore not built in. The same holds for the temperature in France (9 stations, NOAA): even with a perfect weather forecast, the validation error falls by only 0.03 €/MWh.
 - **More than one year of history helps, and weighting recent data more helps further.** Tested before the residual load and neighbour features were added: on the validation period, 1 year of data gave an error of 15.0 €/MWh, 9 years with equal weights 14.9, and 9 years with a one-year half-life 14.0. On both tests the gain is larger (17.8 to 12.2 and 24.0 to 19.3 €/MWh). Much of it already comes from the second year: 2 years with equal weights reach 11.2 on October-December 2025, better than the 10-year model, but 21.3 on 2026, where 10 years is better. The settings were not changed after seeing these test results, because that would make the tests unfair.
-- **Price spikes remain hard.** In 2026, the mix is off by 29 €/MWh on average above 200 €/MWh, and more often too low than too high.
+- **Price spikes remain hard.** In 2026, the mix is off by 30 €/MWh on average above 200 €/MWh, and more often too low than too high.
 - **A battery needs the right order of hours, not the exact price.** The longer history and the new features make the price forecast much better, but change the battery revenue with XGBoost by less than 2 percentage points. Even the simple baseline earns 79-86% of the maximum.
 
 **Possible next steps:** daily gas prices with a long history, plant outages, and weather forecasts that are available before the auction.

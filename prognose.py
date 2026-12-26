@@ -2,7 +2,7 @@
 
     python prognose.py
 
-Laedt die neuesten Daten, trainiert die drei Modelle der Mischung mit 10 Jahren Historie
+Laedt die neuesten Daten, trainiert die vier Modelle der Mischung mit 10 Jahren Historie
 und schreibt den Mittelwert ihrer Prognosen in prognose_<tag>.csv.
 """
 import argparse

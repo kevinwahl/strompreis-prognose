@@ -30,6 +30,8 @@ the same way, so the results table in the README stays a fair comparison.
 - ✅ Holidays, Austria, forecast errors, expansion, power plants: built in (`indikatoren.py`), no gain, off by default
 - ✅ Features that follow a fast change of the price level, XGBoost on relative prices in the mix
 - ✅ Oil, monthly gas and CO2 prices: tested, no gain, not built in
+- ✅ Separate model for price spikes, weighted by the estimated risk: practically neutral, part of the mix
+- ✅ Temperature in France: tested, no gain, not built in
 - ✅ Daily log of real forecasts (`protokoll.py`)
 - Goal: error below 35% of the baseline (2026: 40%)
 - Daily gas prices with a long history, plant outages, weather forecasts from before the auction
