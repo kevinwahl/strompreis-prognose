@@ -25,5 +25,6 @@ the same way, so the results table in the README stays a fair comparison.
 
 ## Possible extras (only if time allows)
 - ✅ More training data (since 2016), with recent years weighted more
-- Regional holidays (e.g. Corpus Christi in BW, BY, NRW) and bridge days
+- ✅ Course of the residual load, price at similar residual load, prices of neighbouring countries
+- Regional holidays (e.g. Corpus Christi in BW, BY, NRW), bridge days and school holidays: tested, almost no gain, not included
 - Gas and CO2 prices as features

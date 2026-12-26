@@ -9,7 +9,7 @@ import argparse
 import pandas as pd
 
 from daten import aktuelle_historie
-from modell import EXOGEN, merkmale, trainieren, xgboost_modell
+from modell import merkmale, trainieren, xgboost_modell
 
 
 def prognose(preis, exo, tag):
@@ -36,7 +36,7 @@ if __name__ == "__main__":
     p.add_argument("--tag", type=pd.Timestamp, default=heute + pd.Timedelta(days=1))
     tag = p.parse_args().tag
     df = aktuelle_historie(preise_bis=tag - pd.Timedelta(days=1), prognosen_bis=tag)
-    y = prognose(df["preis"].dropna(), df[EXOGEN], tag)
+    y = prognose(df["preis"].dropna(), df, tag)
     y.to_csv(f"prognose_{tag:%Y-%m-%d}.csv")
     print(y.to_string())
     print(f"\nMittel {y.mean():.1f} €/MWh, guenstigste Stunde {y.idxmin():%H} Uhr, teuerste {y.idxmax():%H} Uhr")

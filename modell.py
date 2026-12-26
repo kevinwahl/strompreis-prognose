@@ -11,7 +11,7 @@ Auswertung (nie gemischt, trainiert wird immer nur mit frueheren Tagen):
 2. Test auf 2026, Modelle alle 4 Wochen neu trainiert (wie im Betrieb).
 
 Am Vortag (D-1) werden alle Stunden des Liefertags D auf einmal vorhergesagt. Genutzt werden
-nur Preise bis einschliesslich D-1 und die Day-Ahead-Prognosen fuer Last, Wind und Solar.
+nur Preise bis einschliesslich D-1 (auch der Nachbarlaender) und die Day-Ahead-Prognosen fuer Last, Wind und Solar.
 Achtung: Die offiziellen Wind-/Solarprognosen erscheinen meist erst am Abend von D-1, also nach
 der Auktion (12 Uhr). Wer vor der Auktion handeln will, braucht eine fruehere Wetterprognose.
 Liefertage und Stunden sind deutsche Ortszeit.
@@ -25,7 +25,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBRegressor
 
-from daten import lade_historie
+from daten import NACHBARN, lade_historie
 
 EXOGEN = ["load", "wind_onshore", "wind_offshore", "solar"]
 JAHRE = 10            # Laenge der Trainingshistorie
@@ -39,8 +39,34 @@ def liefertag(index):
     return index.tz_localize("UTC").tz_convert("Europe/Berlin").tz_localize(None).normalize()
 
 
+def _vortag(s, tag, stunde):
+    """Wert zur gleichen Ortsstunde am Vortag und Mittel des Vortags. Luecken bis 2 Tage: letzter bekannter Tag."""
+    m = s.groupby([tag, stunde]).mean().unstack().asfreq("D")
+    m = m.interpolate(axis=1, limit=1, limit_area="inside").ffill(limit=2).shift(1)
+    return m.stack(future_stack=True).reindex([tag, stunde]).values, m.mean(axis=1).reindex(tag).values
+
+
+def preis_bei_aehnlicher_last(preis, residuallast, tag, tage=28, k=40):
+    """Mittlerer Preis der `k` Stunden mit der aehnlichsten Residuallast in den `tage` Tagen vor dem Liefertag."""
+    d, r, p = tag.values.astype("datetime64[D]"), residuallast.values, preis.values
+    ergebnis = np.full(len(d), np.nan)
+    tage_, von = np.unique(d, return_index=True)
+    for t, a, b in zip(tage_, von, np.r_[von[1:], len(d)]):
+        start = np.searchsorted(d, t - np.timedelta64(tage, "D"))
+        R, P = r[start:a], p[start:a]
+        ok = np.isfinite(R) & np.isfinite(P)
+        if ok.sum() < 300:
+            continue
+        naechste = np.argpartition(np.abs(r[a:b, None] - R[ok]), k, axis=1)[:, :k]
+        ergebnis[a:b] = P[ok][naechste].mean(axis=1)
+    return np.where(np.isfinite(r), ergebnis, np.nan)
+
+
 def merkmale(preis, exo=None):
-    """Eine Zeile je Stunde (UTC-Index). Zielstunden ohne Preis (NaN) sind erlaubt."""
+    """Eine Zeile je Stunde (UTC-Index). Zielstunden ohne Preis (NaN) sind erlaubt.
+
+    exo: Tabelle mit den Prognosen (EXOGEN) und den Preisen der Nachbarlaender (NACHBARN).
+    """
     lokal = preis.index.tz_localize("UTC").tz_convert("Europe/Berlin")
     tag, stunde = lokal.tz_localize(None).normalize(), lokal.hour
 
@@ -71,6 +97,17 @@ def merkmale(preis, exo=None):
         e["residuallast"] = e["load"] - e["wind"] - e["solar"]
         e["residuallast_tagesmittel"] = e["residuallast"].groupby(tag).transform("mean")
         X = X.join(e)
+
+        # Verlauf der Residuallast: gegenueber gestern, Nachbarstunden, Spanne des Tages
+        rl = X["residuallast"]
+        X["rl_gestern"] = _vortag(rl, tag, stunde)[0]
+        X["rl_aenderung"] = rl - X["rl_gestern"]
+        X["rl_vorher"] = rl.shift(1)
+        X["rl_nachher"] = rl.groupby(tag).shift(-1).fillna(rl)  # letzte Stunde: eigener Wert
+        X["rl_max"], X["rl_min"] = rl.groupby(tag).transform("max"), rl.groupby(tag).transform("min")
+        X["preis_aehnliche_last"] = preis_bei_aehnlicher_last(preis, rl, tag)
+        for name in NACHBARN:
+            X[f"{name}_d1"], X[f"{name}_mittel"] = _vortag(exo[name].reindex(preis.index), tag, stunde)
     return X
 
 
@@ -173,7 +210,7 @@ def grafik(p, titel, datei="prognose_vergleich.png"):
 
 if __name__ == "__main__":
     df = lade_historie()
-    y, X = df["preis"], merkmale(df["preis"], df[EXOGEN])
+    y, X = df["preis"], merkmale(df["preis"], df)
     for titel, beginn, ende, schritt, datei in AUSWERTUNGEN:
         p = auswerten(X, y, beginn, ende, schritt)
         print(f"\n{titel} ({len(p)} Stunden)")
