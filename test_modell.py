@@ -3,8 +3,10 @@ import numpy as np
 import pandas as pd
 
 import daten
+import protokoll
 from daten import NACHBARN, lade_historie
-from modell import EXOGEN, merkmale, trainieren
+from indikatoren import lade_indikatoren, zusatzmerkmale
+from modell import EXOGEN, liefertag, merkmale, trainieren
 from prognose import prognose
 
 
@@ -90,3 +92,78 @@ def test_historie_wird_nahtlos_ergaenzt(monkeypatch):
     assert df["preis"].isna().sum() == 24  # Zieltag hat noch keinen Preis
     p = prognose(df["preis"].dropna(), df, "2026-12-23")
     assert len(p) == 24 and p.notna().all()
+
+
+def test_smard_springt_bei_ausfall_ein(monkeypatch):
+    """Ohne Internet: Energy-Charts antwortet mit 503, SMARD liefert gespeicherte Werte."""
+    voll = lade_historie().loc[:"2026-12-23 22:00"]
+    spalte = {nr: name for name, nr in {**daten.SMARD_DE, **NACHBARN}.items()}
+    montag = pd.Timestamp("2026-12-20 23:00")
+
+    class Antwort:
+        def __init__(self, status, inhalt=None):
+            self.status_code, self.ok, self.inhalt = status, status == 200, inhalt
+
+        def json(self):
+            return self.inhalt
+
+    def get(url, params=None, timeout=None):
+        if url.startswith(daten.API):
+            return Antwort(503)
+        ms = int(montag.timestamp() * 1000)
+        if url.endswith("index_hour.json"):
+            return Antwort(200, {"timestamps": [ms]})
+        s = voll.loc[montag:, spalte[int(url.split("/")[-3])]]
+        werte = [[ms + i * 3_600_000, v] for i, v in enumerate(s)]
+        return Antwort(200, {"series": werte + [[werte[-1][0] + 3_600_000, None]]})  # Zukunft: leer
+
+    monkeypatch.setattr(daten.requests, "get", get)
+    monkeypatch.setattr(daten.time, "sleep", lambda s: None)
+    monkeypatch.setattr(daten, "lade_historie", lambda: voll[voll.index < montag])
+
+    df = daten.aktuelle_historie(preise_bis="2026-12-24", prognosen_bis="2026-12-24")
+    pd.testing.assert_frame_equal(df, voll, check_freq=False)
+
+
+def test_indikatoren_ohne_blick_in_die_zukunft():
+    """Istwerte ab D-1 und deutsche Prognosen ab D+1 duerfen die Zusatzmerkmale von D nicht veraendern."""
+    df, ind = lade_historie().loc["2024-06":], lade_indikatoren().loc["2024-06":]
+    X = merkmale(df["preis"], df)
+    tag = liefertag(X.index)
+    for t in ("2025-10-26", "2026-12-23"):
+        d = pd.Timestamp(t)
+        ind2, df2 = ind.copy(), df.copy()
+        ind2.loc[liefertag(ind.index) >= d - pd.Timedelta(days=1), [c for c in ind if c.startswith("ist_")]] = np.nan
+        df2.loc[tag > d] = np.nan
+        a = zusatzmerkmale(X, df, ind, tag)[tag == d]
+        assert a.notna().all(axis=None) and a.shape[1] == X.shape[1] + 14
+        pd.testing.assert_frame_equal(a, zusatzmerkmale(X, df2, ind2, tag)[tag == d])
+
+
+def test_preisniveau_folgt_einem_preissturz():
+    """Halbieren sich die Preise, muss das neue Niveau nach wenigen Tagen sichtbar sein."""
+    df = lade_2025()
+    sturz = pd.Timestamp("2025-11-10")
+    df["preis"] = np.where(liefertag(df.index) < sturz, 100.0, 50.0)
+    X = merkmale(df["preis"], df)
+    vier_tage_spaeter = X[liefertag(X.index) == sturz + pd.Timedelta(days=4)]
+    assert (vier_tage_spaeter["aktuell_2d"] < vier_tage_spaeter["aktuell_5d"]).all()
+    assert vier_tage_spaeter["aktuell_2d"].mean() < 70 < vier_tage_spaeter["preis_aehnliche_last"].mean()
+    assert (vier_tage_spaeter["niveau_1d"] < -20).all()
+
+
+def test_protokoll_ueberschreibt_keine_prognose(monkeypatch):
+    """Ohne Internet: gespeicherte Prognosen bleiben, echte Preise werden nur nachgetragen."""
+    voll = lade_historie().loc["2024-12":"2026-12-23 22:00"]
+    tag, jetzt = pd.Timestamp("2026-12-23"), pd.Timestamp("2026-12-22 20:00")
+    monkeypatch.setattr(protokoll, "aktuelle_historie", lambda **k: voll)
+    monkeypatch.setattr(protokoll, "lade_smard", lambda *a: voll[["preis"]])
+    log = protokoll.ergaenze_prognose(protokoll.lies().iloc[:0], tag, jetzt)
+    assert len(log) == 24 and log["preis"].isna().all() and log[["prognose", "baseline"]].notna().all(axis=None)
+    assert np.isclose(log["baseline"].iloc[10], voll["preis"][liefertag(voll.index) == "2026-12-22"].iloc[10])
+    assert protokoll.ergaenze_prognose(log, tag, jetzt + pd.Timedelta(hours=1)) is log
+    vorher = log["prognose"].copy()
+    log = protokoll.ergaenze_preise(log)
+    pd.testing.assert_series_equal(log["prognose"], vorher)
+    fehler = protokoll.fehler_je_tag(log).loc["2026-12-23"]
+    assert np.isclose(fehler["Fehler"], (vorher - voll["preis"].reindex(log.index)).abs().mean())
