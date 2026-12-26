@@ -9,7 +9,7 @@ import argparse
 import pandas as pd
 
 from daten import aktuelle_historie
-from modell import merkmale, trainieren, xgboost_modell
+from modell import EXOGEN, merkmale, trainieren, xgboost_modell
 
 
 def prognose(preis, exo, tag):
@@ -22,6 +22,10 @@ def prognose(preis, exo, tag):
     bekannt = preis[preis.index < a]
     X = merkmale(pd.concat([bekannt, pd.Series(float("nan"), index=ziel)]).rename("preis"), exo)
     X_ziel = X.loc[ziel]
+    fehlt = [c for c in EXOGEN if exo[c].reindex(ziel).isna().any()]
+    if fehlt:
+        raise SystemExit(f"Fuer {tag:%Y-%m-%d} fehlen noch die Prognosen: {', '.join(fehlt)}. "
+                         "Sie erscheinen meist am Abend vorher.")
     fehlt = X_ziel.columns[X_ziel.isna().any()].tolist()
     if fehlt:
         raise SystemExit(f"Fuer {tag:%Y-%m-%d} fehlen noch Daten: {', '.join(fehlt)}")

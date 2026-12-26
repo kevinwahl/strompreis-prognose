@@ -90,3 +90,34 @@ def test_historie_wird_nahtlos_ergaenzt(monkeypatch):
     assert df["preis"].isna().sum() == 24  # Zieltag hat noch keinen Preis
     p = prognose(df["preis"].dropna(), df, "2026-12-23")
     assert len(p) == 24 and p.notna().all()
+
+
+def test_smard_springt_bei_ausfall_ein(monkeypatch):
+    """Ohne Internet: Energy-Charts antwortet mit 503, SMARD liefert gespeicherte Werte."""
+    voll = lade_historie().loc[:"2026-12-23 22:00"]
+    spalte = {nr: name for name, nr in {**daten.SMARD_DE, **NACHBARN}.items()}
+    montag = pd.Timestamp("2026-12-20 23:00")
+
+    class Antwort:
+        def __init__(self, status, inhalt=None):
+            self.status_code, self.ok, self.inhalt = status, status == 200, inhalt
+
+        def json(self):
+            return self.inhalt
+
+    def get(url, params=None, timeout=None):
+        if url.startswith(daten.API):
+            return Antwort(503)
+        ms = int(montag.timestamp() * 1000)
+        if url.endswith("index_hour.json"):
+            return Antwort(200, {"timestamps": [ms]})
+        s = voll.loc[montag:, spalte[int(url.split("/")[-3])]]
+        werte = [[ms + i * 3_600_000, v] for i, v in enumerate(s)]
+        return Antwort(200, {"series": werte + [[werte[-1][0] + 3_600_000, None]]})  # Zukunft: leer
+
+    monkeypatch.setattr(daten.requests, "get", get)
+    monkeypatch.setattr(daten.time, "sleep", lambda s: None)
+    monkeypatch.setattr(daten, "lade_historie", lambda: voll[voll.index < montag])
+
+    df = daten.aktuelle_historie(preise_bis="2026-12-24", prognosen_bis="2026-12-24")
+    pd.testing.assert_frame_equal(df, voll, check_freq=False)

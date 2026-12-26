@@ -94,6 +94,7 @@ On workdays, prices peak in the morning and in the evening. On weekends and publ
 
 ## Data
 - **Source:** [Energy-Charts API](https://api.energy-charts.info/) (Fraunhofer ISE). Prices of the neighbouring markets: [SMARD](https://www.smard.de/). Price data: Bundesnetzagentur | SMARD.de, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Backup source:** if Energy-Charts is not available, `prognose.py` and `daten.py` automatically use SMARD for the German data too. Both sources give the same values (compared for parts of 2020, 2025 and 2026).
 - **Training data:** `historie.csv.gz` with hourly values since January 2016: price in €/MWh and day-ahead forecasts of load, onshore wind, offshore wind and solar for Germany in MW, plus prices in France, southern Norway and Switzerland. `zeit` is the start of the hour in UTC. Before October 2018, prices are from the former DE-AT-LU bidding zone.
 - **Prices 2025:** `preise_2025.csv` for the notebook and the charts, in the same format.
 - **Processing:** the auction switched from hourly to 15-minute prices for delivery from 1 October 2025. These are averaged to hourly values.
@@ -119,7 +120,7 @@ python plot_preise.py             # recreate price_2025.png
 python features.py                # build calendar features, recreate price_profile.png
 python modell.py                  # train and evaluate the models (takes a few minutes)
 python batterie.py                # battery dispatch (run modell.py first)
-python prognose.py                # forecast tomorrow's hourly prices (needs internet)
+python prognose.py                # forecast tomorrow's hourly prices (needs internet, best run in the evening)
 python daten.py                   # optional: add the latest days to historie.csv.gz
 python -m pytest                  # tests, incl. check against look-ahead leakage
 jupyter notebook 01_daten.ipynb   # optional: introduction, downloads the prices again
@@ -133,7 +134,7 @@ All data is included in the repository, so only `prognose.py`, `daten.py` and th
 | `preise_2025.csv` | Hourly day-ahead prices for 2025 |
 | `features.py` | Calendar features and the price profile chart |
 | `historie.csv.gz` | Hourly prices (DE-LU, FR, NO2, CH) and load, wind and solar forecasts since 2016 |
-| `daten.py` | Downloads prices and forecasts, extends the history |
+| `daten.py` | Downloads prices and forecasts (Energy-Charts, backup SMARD), extends the history |
 | `modell.py` | Model features, linear regression, XGBoost, evaluation |
 | `prognose.py` | Price forecast for tomorrow |
 | `batterie.py` | Battery dispatch strategy |

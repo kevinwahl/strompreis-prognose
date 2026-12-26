@@ -1,5 +1,8 @@
 """Laedt Day-Ahead-Preise sowie Last-, Wind- und Solarprognosen von Energy-Charts
-und die Day-Ahead-Preise der Nachbarlaender von SMARD.
+und die Day-Ahead-Preise der Nachbarlaender von SMARD (Bundesnetzagentur).
+
+Faellt Energy-Charts aus, kommen auch die deutschen Werte von SMARD. Beide Quellen liefern
+dieselben Zahlen (verglichen fuer Teile von 2020, 2025 und 2026).
 
     python daten.py       # ergaenzt historie.csv.gz (ab 2016) bis heute
 
@@ -14,22 +17,30 @@ HISTORIE = "historie.csv.gz"
 API = "https://api.energy-charts.info"
 SMARD = "https://www.smard.de/app/chart_data"
 PROGNOSEN = ["load", "wind_onshore", "wind_offshore", "solar"]
-NACHBARN = {"preis_fr": 254, "preis_no2": 4997, "preis_ch": 259}  # Spalte: SMARD-Filter
+# Spalte: SMARD-Filter. Region "DE", denn "DE-LU" enthaelt auch die Last von Luxemburg.
+SMARD_DE = {"preis": 4169, "load": 411, "wind_onshore": 123, "wind_offshore": 3791, "solar": 125}
+NACHBARN = {"preis_fr": 254, "preis_no2": 4997, "preis_ch": 259}
 
 
-def _get(url, **params):
+class QuelleNichtErreichbar(SystemExit):
+    """Beendet das Programm mit einer lesbaren Meldung, falls niemand den Fehler abfaengt."""
+
+
+def _get(url, versuche=6, **params):
     """GET mit Wiederholung bei Zeitueberschreitung, Rate-Limit (429) und Serverfehlern."""
-    for versuch in range(6):
+    for versuch in range(versuche):
+        if versuch:
+            time.sleep(3 * 2 ** (versuch - 1))
         try:
             r = requests.get(url, params=params, timeout=60)
-            if r.status_code != 429 and r.status_code < 500:
-                r.raise_for_status()
+            if r.ok:
                 return r.json()
             fehler = f"HTTP {r.status_code}"
-        except (requests.Timeout, requests.ConnectionError) as e:
+            if r.status_code != 429 and r.status_code < 500:
+                break  # Anfrage selbst abgelehnt, Wiederholen hilft nicht
+        except requests.RequestException as e:
             fehler = type(e).__name__
-        time.sleep(3 * 2**versuch)
-    raise SystemExit(f"{url.split('/')[2]} antwortet nicht ({fehler}). Bitte spaeter noch einmal versuchen.")
+    raise QuelleNichtErreichbar(f"{url.split('/')[2]} antwortet nicht ({fehler}).")
 
 
 def _stuendlich(sekunden, werte, name):
@@ -45,7 +56,7 @@ def lade_preise(start, end):
     teile = []
     for zone, a, b in [("DE-AT-LU", start, min(end, "2018-09-30")), ("DE-LU", max(start, "2018-10-01"), end)]:
         if a <= b:
-            d = _get(f"{API}/price", bzn=zone, start=a, end=b)
+            d = _get(f"{API}/price", versuche=3, bzn=zone, start=a, end=b)
             teile.append(_stuendlich(d["unix_seconds"], d["price"], "preis"))
     return pd.concat(teile)
 
@@ -54,19 +65,19 @@ def lade_prognosen(start, end):
     """Day-Ahead-Prognosen fuer Last, Wind und Solar in MW."""
     spalten = []
     for typ in PROGNOSEN:
-        d = _get(f"{API}/public_power_forecast", country="de", production_type=typ,
+        d = _get(f"{API}/public_power_forecast", versuche=3, country="de", production_type=typ,
                  forecast_type="day-ahead", start=start, end=end)
         spalten.append(_stuendlich(d["unix_seconds"], d["forecast_values"], typ))
         time.sleep(2)  # API nicht ueberlasten
     return pd.concat(spalten, axis=1)
 
 
-def lade_nachbarn(start, end):
-    """Day-Ahead-Preise (€/MWh) in Frankreich, Suednorwegen (NO2) und der Schweiz, `end` einschliesslich."""
+def lade_smard(start, end, filter_nr):
+    """Stundenwerte von SMARD fuer die Spalten in `filter_nr`, `end` einschliesslich."""
     a, b = (t.tz_localize("Europe/Berlin").tz_convert("UTC").tz_localize(None) for t in
             (pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize() + pd.Timedelta(days=1)))
     spalten = []
-    for name, nr in NACHBARN.items():
+    for name, nr in filter_nr.items():
         wochen = _get(f"{SMARD}/{nr}/DE/index_hour.json")["timestamps"]  # eine Datei je Woche
         werte = []
         for w in wochen:
@@ -74,8 +85,29 @@ def lade_nachbarn(start, end):
             if beginn < b and beginn + pd.Timedelta(days=8) > a:
                 werte += _get(f"{SMARD}/{nr}/DE/{nr}_DE_hour_{w}.json")["series"]
         s = _stuendlich([t / 1000 for t, _ in werte], [v for _, v in werte], name)
-        spalten.append(s[(s.index >= a) & (s.index < b)])
-    return pd.concat(spalten, axis=1)
+        spalten.append(s[(s.index >= a) & (s.index < b)].dropna())  # noch nicht veroeffentlicht: leer
+    return pd.concat(spalten, axis=1, sort=True)
+
+
+def lade_nachbarn(start, end):
+    """Day-Ahead-Preise (€/MWh) in Frankreich, Suednorwegen (NO2) und der Schweiz."""
+    return lade_smard(start, end, NACHBARN)
+
+
+def _lade_deutschland(neu, preise_bis, prognosen_bis):
+    """Fehlende deutsche Preise und Prognosen: erst Energy-Charts, bei Ausfall alles von SMARD."""
+    preise, prognosen = neu <= pd.Timestamp(preise_bis), neu <= pd.Timestamp(prognosen_bis)
+    try:
+        teile = [lade_preise(neu, preise_bis)] if preise else []
+        if prognosen:
+            teile.append(lade_prognosen(f"{neu:%Y-%m-%d}", f"{pd.Timestamp(prognosen_bis):%Y-%m-%d}"))
+        return teile
+    except QuelleNichtErreichbar as e:
+        print(f"{e} Nutze stattdessen SMARD.")
+    teile = [lade_smard(neu, preise_bis, {"preis": SMARD_DE["preis"]})] if preise else []
+    if prognosen:
+        teile.append(lade_smard(neu, prognosen_bis, {k: SMARD_DE[k] for k in PROGNOSEN}))
+    return teile
 
 
 def lade_historie():
@@ -87,14 +119,12 @@ def aktuelle_historie(preise_bis, prognosen_bis):
     """Historie plus alle fehlenden Tage bis einschliesslich der angegebenen Liefertage."""
     df = lade_historie()
     neu = (df.index[-1].tz_localize("UTC").tz_convert("Europe/Berlin") + pd.Timedelta(hours=1)).tz_localize(None)
-    teile = []
-    if neu <= pd.Timestamp(preise_bis):
-        teile += [lade_preise(neu, preise_bis), lade_nachbarn(neu, preise_bis)]
-    if neu <= pd.Timestamp(prognosen_bis):
-        teile.append(lade_prognosen(f"{neu:%Y-%m-%d}", f"{pd.Timestamp(prognosen_bis):%Y-%m-%d}"))
+    teile = _lade_deutschland(neu, preise_bis, prognosen_bis)
     if not teile:
         return df
-    neue = pd.concat(teile, axis=1).reindex(columns=df.columns)
+    if neu <= pd.Timestamp(preise_bis):
+        teile.append(lade_nachbarn(neu, preise_bis))
+    neue = pd.concat(teile, axis=1, sort=True).reindex(columns=df.columns)
     return pd.concat([df, neue]).rename_axis("zeit")
 
 
