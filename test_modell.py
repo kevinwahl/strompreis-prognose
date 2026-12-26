@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 
 import daten
+import protokoll
 from daten import NACHBARN, lade_historie
 from indikatoren import lade_indikatoren, zusatzmerkmale
 from modell import EXOGEN, liefertag, merkmale, trainieren
@@ -137,3 +138,32 @@ def test_indikatoren_ohne_blick_in_die_zukunft():
         a = zusatzmerkmale(X, df, ind, tag)[tag == d]
         assert a.notna().all(axis=None) and a.shape[1] == X.shape[1] + 14
         pd.testing.assert_frame_equal(a, zusatzmerkmale(X, df2, ind2, tag)[tag == d])
+
+
+def test_preisniveau_folgt_einem_preissturz():
+    """Halbieren sich die Preise, muss das neue Niveau nach wenigen Tagen sichtbar sein."""
+    df = lade_2025()
+    sturz = pd.Timestamp("2025-11-10")
+    df["preis"] = np.where(liefertag(df.index) < sturz, 100.0, 50.0)
+    X = merkmale(df["preis"], df)
+    vier_tage_spaeter = X[liefertag(X.index) == sturz + pd.Timedelta(days=4)]
+    assert (vier_tage_spaeter["aktuell_2d"] < vier_tage_spaeter["aktuell_5d"]).all()
+    assert vier_tage_spaeter["aktuell_2d"].mean() < 70 < vier_tage_spaeter["preis_aehnliche_last"].mean()
+    assert (vier_tage_spaeter["niveau_1d"] < -20).all()
+
+
+def test_protokoll_ueberschreibt_keine_prognose(monkeypatch):
+    """Ohne Internet: gespeicherte Prognosen bleiben, echte Preise werden nur nachgetragen."""
+    voll = lade_historie().loc["2024-12":"2026-12-23 22:00"]
+    tag, jetzt = pd.Timestamp("2026-12-23"), pd.Timestamp("2026-12-22 20:00")
+    monkeypatch.setattr(protokoll, "aktuelle_historie", lambda **k: voll)
+    monkeypatch.setattr(protokoll, "lade_smard", lambda *a: voll[["preis"]])
+    log = protokoll.ergaenze_prognose(protokoll.lies().iloc[:0], tag, jetzt)
+    assert len(log) == 24 and log["preis"].isna().all() and log[["prognose", "baseline"]].notna().all(axis=None)
+    assert np.isclose(log["baseline"].iloc[10], voll["preis"][liefertag(voll.index) == "2026-12-22"].iloc[10])
+    assert protokoll.ergaenze_prognose(log, tag, jetzt + pd.Timedelta(hours=1)) is log
+    vorher = log["prognose"].copy()
+    log = protokoll.ergaenze_preise(log)
+    pd.testing.assert_series_equal(log["prognose"], vorher)
+    fehler = protokoll.fehler_je_tag(log).loc["2026-12-23"]
+    assert np.isclose(fehler["Fehler"], (vorher - voll["preis"].reindex(log.index)).abs().mean())
