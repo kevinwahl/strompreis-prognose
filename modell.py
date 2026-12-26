@@ -1,6 +1,9 @@
 """Merkmale, Modelle und Auswertung fuer die Day-Ahead-Preisprognose DE-LU.
 
-    python modell.py      # dauert einige Minuten, schreibt ergebnisse*.csv und prognose_vergleich.png
+    python modell.py                  # dauert einige Minuten, schreibt ergebnisse*.csv und prognose_vergleich.png
+    python modell.py --indikatoren    # nur Kennzahlen, mit den Zusatz-Indikatoren aus indikatoren.py
+
+Hauptmodell ist die Mischung (Mix): Mittelwert aus XGBoost und linearer Regression.
 
 Training: bis zu 10 Jahre Historie. Neuere Daten zaehlen mehr, weil sich das Preisniveau stark
 aendert (2020: 30 €/MWh, 2022: 235 €/MWh). Das Gewicht halbiert sich mit jedem Jahr Alter.
@@ -16,6 +19,8 @@ Achtung: Die offiziellen Wind-/Solarprognosen erscheinen meist erst am Abend von
 der Auktion (12 Uhr). Wer vor der Auktion handeln will, braucht eine fruehere Wetterprognose.
 Liefertage und Stunden sind deutsche Ortszeit.
 """
+import sys
+
 import holidays
 import numpy as np
 import pandas as pd
@@ -140,6 +145,7 @@ def xgboost_modell():
 MODELLE = {"Linear regression": (LineareRegression, JAHRE, HALBWERTSZEIT),
            "XGBoost (1 year)": (xgboost_modell, 1, None),
            "XGBoost": (xgboost_modell, JAHRE, HALBWERTSZEIT)}
+MIX, MIX_AUS = "Mix", ["XGBoost", "Linear regression"]  # Hauptmodell: Mittelwert aus beiden
 
 
 def trainieren(bauen, X, y, start, jahre=JAHRE, halbwertszeit=HALBWERTSZEIT):
@@ -162,6 +168,7 @@ def auswerten(X, y, beginn, ende=None, schritt=None):
         p = pd.DataFrame({"preis": y[test], "Baseline (24h)": X.loc[test, "preis_d1"]})
         for name, (bauen, jahre, halbwertszeit) in MODELLE.items():
             p[name] = trainieren(bauen, X, y, start, jahre, halbwertszeit).predict(X[test])
+        p[MIX] = p[MIX_AUS].mean(axis=1)
         teile.append(p)
     return pd.concat(teile)
 
@@ -185,38 +192,45 @@ def wichtigkeit(X, y, beginn, ende):
 def grafik(p, titel, datei="prognose_vergleich.png"):
     import matplotlib.pyplot as plt
 
-    farben = {"Baseline (24h)": "#a3a3a3", "Linear regression": "#d97706", "XGBoost (1 year)": "#9bb7d4", "XGBoost": "#1f4e79"}
+    farben = {"Baseline (24h)": "#a3a3a3", "Linear regression": "#d97706", "XGBoost (1 year)": "#9bb7d4", "XGBoost": "#1f4e79", MIX: "#1baf7a"}
     fig, (a, b) = plt.subplots(2, 1, figsize=(12, 7.5), height_ratios=[3, 2])
     woche = p[p.index >= p.index.max() - pd.Timedelta(days=14)]
     a.plot(woche.index, woche["preis"], color="black", lw=1.8, label="Actual price")
-    for name in ("Linear regression", "XGBoost"):
+    for name in ("Linear regression", "XGBoost", MIX):
         a.plot(woche.index, woche[name], color=farben[name], lw=1.3, label=name)
     a.set_title(f"Last two weeks of the test, {titel}", loc="left")
     a.set_ylabel("€/MWh")
     a.margins(x=0)
     f = p.drop(columns="preis").sub(p["preis"], axis=0).abs()
     monat = f.groupby(f.index.tz_localize("UTC").tz_convert("Europe/Berlin").strftime("%Y-%m")).mean()
-    monat.plot.bar(ax=b, color=[farben[c] for c in monat], width=0.75, rot=0)
+    monat.plot.bar(ax=b, color=[farben[c] for c in monat], width=0.8, rot=0)
     b.set_title("MAE per month", loc="left")
     b.set_ylabel("€/MWh")
     b.set_xlabel("")
     for ax in (a, b):
         ax.spines[["top", "right"]].set_visible(False)
-        ax.legend(frameon=False, ncol=4, loc="upper left")
+        ax.legend(frameon=False, ncol=5, loc="upper left")
         ax.set_ylim(top=ax.get_ylim()[1] * 1.15)
     fig.tight_layout()
     fig.savefig(datei, dpi=150)
 
 
 if __name__ == "__main__":
+    mit_indikatoren = "--indikatoren" in sys.argv
     df = lade_historie()
     y, X = df["preis"], merkmale(df["preis"], df)
+    if mit_indikatoren:
+        from indikatoren import lade_indikatoren, zusatzmerkmale
+        X = zusatzmerkmale(X, df, lade_indikatoren(), liefertag(X.index))
     for titel, beginn, ende, schritt, datei in AUSWERTUNGEN:
         p = auswerten(X, y, beginn, ende, schritt)
         print(f"\n{titel} ({len(p)} Stunden)")
         print(kennzahlen(p).to_string(formatters={"MAE vs. Baseline": "{:+.0%}".format},
                                       float_format="{:.1f}".format), flush=True)
-        p.round(2).to_csv(datei)
+        if not mit_indikatoren:
+            p.round(2).to_csv(datei)
+    if mit_indikatoren:
+        raise SystemExit
     grafik(p, "2026, retrained every 4 weeks")
     print("\nWichtigste Merkmale XGBoost, Okt-Dez 2025 (Anstieg des MAE in €/MWh):")
     print(wichtigkeit(X, y, *AUSWERTUNGEN[0][1:3]).head(8).round(1).to_string())

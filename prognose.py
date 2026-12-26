@@ -2,17 +2,18 @@
 
     python prognose.py
 
-Laedt die neuesten Daten, trainiert XGBoost mit 10 Jahren Historie und schreibt prognose_<tag>.csv.
+Laedt die neuesten Daten, trainiert XGBoost und lineare Regression mit 10 Jahren Historie
+und schreibt den Mittelwert beider Prognosen in prognose_<tag>.csv.
 """
 import argparse
 
 import pandas as pd
 
 from daten import aktuelle_historie
-from modell import EXOGEN, merkmale, trainieren, xgboost_modell
+from modell import EXOGEN, MIX_AUS, MODELLE, liefertag, merkmale, trainieren
 
 
-def prognose(preis, exo, tag):
+def prognose(preis, exo, tag, indikatoren=None):
     """Preise fuer den Liefertag `tag`; genutzt werden nur Preise vor diesem Tag."""
     tag = pd.Timestamp(tag)
     grenzen = pd.DatetimeIndex([tag, tag + pd.Timedelta(days=1)]).tz_localize("Europe/Berlin")
@@ -21,6 +22,9 @@ def prognose(preis, exo, tag):
 
     bekannt = preis[preis.index < a]
     X = merkmale(pd.concat([bekannt, pd.Series(float("nan"), index=ziel)]).rename("preis"), exo)
+    if indikatoren is not None:
+        from indikatoren import zusatzmerkmale
+        X = zusatzmerkmale(X, exo, indikatoren, liefertag(X.index))
     X_ziel = X.loc[ziel]
     fehlt = [c for c in EXOGEN if exo[c].reindex(ziel).isna().any()]
     if fehlt:
@@ -29,7 +33,8 @@ def prognose(preis, exo, tag):
     fehlt = X_ziel.columns[X_ziel.isna().any()].tolist()
     if fehlt:
         raise SystemExit(f"Fuer {tag:%Y-%m-%d} fehlen noch Daten: {', '.join(fehlt)}")
-    p = trainieren(xgboost_modell, X, bekannt.reindex(X.index), tag).predict(X_ziel).astype(float)
+    y = bekannt.reindex(X.index)
+    p = sum(trainieren(MODELLE[m][0], X, y, tag).predict(X_ziel).astype(float) for m in MIX_AUS) / len(MIX_AUS)
     lokal = ziel.tz_localize("UTC").tz_convert("Europe/Berlin").rename("zeit_lokal")
     return pd.Series(p, index=lokal, name="prognose_eur_mwh").round(2)
 
@@ -38,9 +43,15 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     heute = pd.Timestamp.now("Europe/Berlin").tz_localize(None).normalize()
     p.add_argument("--tag", type=pd.Timestamp, default=heute + pd.Timedelta(days=1))
-    tag = p.parse_args().tag
+    p.add_argument("--indikatoren", action="store_true", help="Zusatz-Indikatoren nutzen (siehe indikatoren.py)")
+    args = p.parse_args()
+    tag = args.tag
     df = aktuelle_historie(preise_bis=tag - pd.Timedelta(days=1), prognosen_bis=tag)
-    y = prognose(df["preis"].dropna(), df, tag)
+    ind = None
+    if args.indikatoren:
+        from indikatoren import aktuelle_indikatoren
+        ind = aktuelle_indikatoren(tag)
+    y = prognose(df["preis"].dropna(), df, tag, ind)
     y.to_csv(f"prognose_{tag:%Y-%m-%d}.csv")
     print(y.to_string())
     print(f"\nMittel {y.mean():.1f} €/MWh, guenstigste Stunde {y.idxmin():%H} Uhr, teuerste {y.idxmax():%H} Uhr")

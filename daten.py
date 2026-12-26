@@ -72,18 +72,18 @@ def lade_prognosen(start, end):
     return pd.concat(spalten, axis=1)
 
 
-def lade_smard(start, end, filter_nr):
+def lade_smard(start, end, filter_nr, region="DE"):
     """Stundenwerte von SMARD fuer die Spalten in `filter_nr`, `end` einschliesslich."""
     a, b = (t.tz_localize("Europe/Berlin").tz_convert("UTC").tz_localize(None) for t in
             (pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize() + pd.Timedelta(days=1)))
     spalten = []
     for name, nr in filter_nr.items():
-        wochen = _get(f"{SMARD}/{nr}/DE/index_hour.json")["timestamps"]  # eine Datei je Woche
+        wochen = _get(f"{SMARD}/{nr}/{region}/index_hour.json")["timestamps"]  # eine Datei je Woche
         werte = []
         for w in wochen:
             beginn = pd.Timestamp(w, unit="ms")
             if beginn < b and beginn + pd.Timedelta(days=8) > a:
-                werte += _get(f"{SMARD}/{nr}/DE/{nr}_DE_hour_{w}.json")["series"]
+                werte += _get(f"{SMARD}/{nr}/{region}/{nr}_{region}_hour_{w}.json")["series"]
         s = _stuendlich([t / 1000 for t, _ in werte], [v for _, v in werte], name)
         spalten.append(s[(s.index >= a) & (s.index < b)].dropna())  # noch nicht veroeffentlicht: leer
     return pd.concat(spalten, axis=1, sort=True)

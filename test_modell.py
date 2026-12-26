@@ -4,7 +4,8 @@ import pandas as pd
 
 import daten
 from daten import NACHBARN, lade_historie
-from modell import EXOGEN, merkmale, trainieren
+from indikatoren import lade_indikatoren, zusatzmerkmale
+from modell import EXOGEN, liefertag, merkmale, trainieren
 from prognose import prognose
 
 
@@ -121,3 +122,18 @@ def test_smard_springt_bei_ausfall_ein(monkeypatch):
 
     df = daten.aktuelle_historie(preise_bis="2026-12-24", prognosen_bis="2026-12-24")
     pd.testing.assert_frame_equal(df, voll, check_freq=False)
+
+
+def test_indikatoren_ohne_blick_in_die_zukunft():
+    """Istwerte ab D-1 und deutsche Prognosen ab D+1 duerfen die Zusatzmerkmale von D nicht veraendern."""
+    df, ind = lade_historie().loc["2024-06":], lade_indikatoren().loc["2024-06":]
+    X = merkmale(df["preis"], df)
+    tag = liefertag(X.index)
+    for t in ("2025-10-26", "2026-12-23"):
+        d = pd.Timestamp(t)
+        ind2, df2 = ind.copy(), df.copy()
+        ind2.loc[liefertag(ind.index) >= d - pd.Timedelta(days=1), [c for c in ind if c.startswith("ist_")]] = np.nan
+        df2.loc[tag > d] = np.nan
+        a = zusatzmerkmale(X, df, ind, tag)[tag == d]
+        assert a.notna().all(axis=None) and a.shape[1] == X.shape[1] + 14
+        pd.testing.assert_frame_equal(a, zusatzmerkmale(X, df2, ind2, tag)[tag == d])

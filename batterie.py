@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import Bounds, LinearConstraint, milp
 
-from modell import AUSWERTUNGEN
+from modell import AUSWERTUNGEN, MIX
 
 LEISTUNG = 1.0        # MW, netzseitig
 KAPAZITAET = 2.0      # MWh
@@ -69,8 +69,8 @@ def grafik(p, plaene, t, datei="batterie_vergleich.png"):
     import matplotlib.pyplot as plt
 
     # Farben wie in modell.py: jede Prognose hat ueberall dieselbe Farbe
-    farben = {"XGBoost": "#1f4e79", "XGBoost (1 year)": "#9bb7d4", "Linear regression": "#d97706", "Baseline (24h)": "#a3a3a3", PERFEKT: "black"}
-    blau, grau, text = farben["XGBoost"], "#a3a3a3", "#52514e"
+    farben = {MIX: "#1baf7a", "XGBoost": "#1f4e79", "XGBoost (1 year)": "#9bb7d4", "Linear regression": "#d97706", "Baseline (24h)": "#a3a3a3", PERFEKT: "black"}
+    gruen, grau, text = farben[MIX], "#a3a3a3", "#52514e"
     fig, (a, b, c) = plt.subplots(3, 1, figsize=(10, 9), height_ratios=[2, 2, 1.2])
 
     a.barh(t.index, t["Erloes_je_Tag"], height=0.55,
@@ -83,18 +83,18 @@ def grafik(p, plaene, t, datei="batterie_vergleich.png"):
     a.set_xticks([])
     a.spines["bottom"].set_visible(False)
 
-    # Beispieltag: XGBoost-Erloes am naechsten am Median, also weder Glanz- noch Pechtag
+    # Beispieltag: Erloes des Mix am naechsten am Median, also weder Glanz- noch Pechtag
     lokal = p.index.tz_localize("UTC").tz_convert("Europe/Berlin")
-    je_tag = (plaene["XGBoost"] * p["preis"]).groupby(lokal.date).sum()
+    je_tag = (plaene[MIX] * p["preis"]).groupby(lokal.date).sum()
     tag = (je_tag - je_tag.median()).abs().idxmin()
     d = lokal.date == tag
     x = np.arange(d.sum())
     b.step(x, p.loc[d, "preis"], where="mid", color="black", lw=2, label="Actual price")
-    b.step(x, p.loc[d, "XGBoost"], where="mid", color=blau, lw=2, label="XGBoost forecast")
+    b.step(x, p.loc[d, MIX], where="mid", color=gruen, lw=2, label="Forecast (mix)")
     b.set_title(f"A typical day ({tag}): plan made with the forecast, paid at the actual price", loc="left")
     b.set_ylabel("€/MWh")
-    plan = plaene.loc[d, "XGBoost"].values
-    c.bar(x, plan.clip(min=0), width=0.8, color="#1baf7a", label="Discharge (sell)")
+    plan = plaene.loc[d, MIX].values
+    c.bar(x, plan.clip(min=0), width=0.8, color="#1f4e79", label="Discharge (sell)")
     c.bar(x, plan.clip(max=0), width=0.8, color="#9bb7d4", label="Charge (buy)")
     c.axhline(0, color=grau, lw=0.8)
     c.set_ylabel("MW")

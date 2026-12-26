@@ -2,7 +2,7 @@
 
 Forecasting hourly day-ahead electricity prices for the German-Luxembourg bidding zone with Python and machine learning.
 
-**Status (December 2026):** forecast models and battery dispatch are done. Trained on up to 10 years of data, XGBoost cuts the baseline error by 60% on October-December 2025 and by 55% on 2026. A battery scheduled with it earns 93-96% of the maximum possible revenue.
+**Status (December 2026):** forecast models and battery dispatch are done. The main model averages XGBoost and linear regression, trained on up to 10 years of data. It cuts the baseline error by 59% on October-December 2025 and by 57% on 2026. A battery scheduled with it earns 92-97% of the maximum possible revenue.
 
 ![Hourly and daily average day-ahead price in 2025](price_2025.png)
 
@@ -17,7 +17,7 @@ A good forecast of these prices helps to:
 ## Approach
 1. **Baseline:** predict that each hour costs the same as 24 hours earlier. A model is only useful if it beats this.
 2. **Features:** add what drives the price. These are past prices, the calendar, and day-ahead forecasts of wind, solar and load.
-3. **Models:** linear regression first because it is easy to interpret, then XGBoost to capture non-linear effects.
+3. **Models:** linear regression first because it is easy to interpret, then XGBoost to capture non-linear effects. The final forecast is the average of both (mix).
 4. **Application:** use the forecast to schedule a battery and compare its revenue with perfect foresight.
 
 **Evaluation:** models are trained on data up to September 2025 and tested on October-December 2025. A second test covers 2026, with retraining every 4 weeks. The data is never shuffled, because a model must not learn from the future it is supposed to predict.
@@ -30,7 +30,8 @@ A good forecast of these prices helps to:
 | Baseline: same hour yesterday | 25.7 | 40.2 | |
 | Linear regression (ridge, one model per hour) | 12.7 | 19.9 | -51% |
 | XGBoost, only 1 year of data | 14.1 | 27.9 | -45% |
-| **XGBoost, 10 years** | **10.2** | **17.6** | **-60%** |
+| XGBoost, 10 years | 10.2 | 17.6 | -60% |
+| **Mix of XGBoost and linear regression** | **10.7** | **17.9** | **-59%** |
 
 **Test 2:** 1 January to 23 December 2026, retrained every 4 weeks (as in real operation).
 
@@ -39,15 +40,18 @@ A good forecast of these prices helps to:
 | Baseline: same hour yesterday | 35.5 | 58.5 | |
 | Linear regression | 16.4 | 31.6 | -54% |
 | XGBoost, only 1 year of data | 17.4 | 32.8 | -51% |
-| **XGBoost, 10 years** | **16.1** | **30.8** | **-55%** |
+| XGBoost, 10 years | 16.1 | 30.8 | -55% |
+| **Mix of XGBoost and linear regression** | **15.2** | **30.2** | **-57%** |
 
-2026 was harder to predict: prices were higher (132 €/MWh on average, 89 in 2025) and more volatile. In that year, linear regression is almost as good as XGBoost.
+2026 was harder to predict: prices were higher (132 €/MWh on average, 89 in 2025) and more volatile. In that year, linear regression is almost as good as XGBoost, and their average is better than either.
 
 ![Backtest](prognose_vergleich.png)
 
 MAE is the mean absolute error, i.e. how far the forecast is off on average.
 
 ## Model
+The main model is the plain average of XGBoost and linear regression. On October 2023 to September 2025 it was slightly better than XGBoost alone (11.5 instead of 11.6 €/MWh) and clearly better on public holidays and 24-31 December (10.5 instead of 11.2). It does not win everywhere: on October-December 2025, XGBoost alone is better.
+
 - **Prices:** same hour 1, 2, 3 and 7 days ago; yesterday's mean, min, max and last hour; 7-day mean
 - **Calendar:** hour, weekday, public holidays, season (German local time, including clock changes)
 - **Day-ahead forecasts:** load, wind, solar and the resulting residual load
@@ -67,7 +71,8 @@ A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and pa
 | Schedule based on | Revenue per day, Oct-Dec 2025 | Revenue per day, 2026 |
 |---|---|---|
 | Perfect foresight (upper limit) | 170 € (100%) | 303 € (100%) |
-| **XGBoost, 10 years** | **158 € (93%)** | **292 € (96%)** |
+| **Mix of XGBoost and linear regression** | **157 € (92%)** | **294 € (97%)** |
+| XGBoost, 10 years | 158 € (93%) | 292 € (96%) |
 | XGBoost, only 1 year of data | 159 € (93%) | 292 € (96%) |
 | Linear regression | 149 € (88%) | 290 € (96%) |
 | Baseline: same hour yesterday | 134 € (79%) | 261 € (86%) |
@@ -78,7 +83,7 @@ A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and pa
 
 ## Lessons learned
 - **Residual load drives the price.** Load minus wind and solar, and what hours with a similar residual load cost recently, are the most important features.
-- **Better use of existing data beats more data sources.** Regional holidays, bridge days and school holidays were tested as well and changed the error by about 1% or less, so they are not included.
+- **Better use of existing data beats more data sources.** Five more groups are built into `indikatoren.py`: regional and school holidays, Austria's residual load, recent forecast errors, solar and wind expansion, and power plant output. None of them helped on October 2023 to September 2025 (the error stayed between 11.4 and 11.6 €/MWh). They are therefore off by default and can be switched on with `--indikatoren`.
 - **More than one year of history helps, and weighting recent data more helps further.** Tested before the residual load and neighbour features were added: on the validation period, 1 year of data gave an error of 15.0 €/MWh, 9 years with equal weights 14.9, and 9 years with a one-year half-life 14.0. On both tests the gain is larger (17.8 to 12.2 and 24.0 to 19.3 €/MWh). Much of it already comes from the second year: 2 years with equal weights reach 11.2 on October-December 2025, better than the 10-year model, but 21.3 on 2026, where 10 years is better. The settings were not changed after seeing these test results, because that would make the tests unfair.
 - **Price spikes remain hard.** In 2026, XGBoost is off by 33 €/MWh on average above 200 €/MWh, and mostly too low.
 - **A battery needs the right order of hours, not the exact price.** The longer history and the new features make the price forecast much better, but change the battery revenue with XGBoost by less than 2 percentage points. Even the simple baseline earns 79-86% of the maximum.
@@ -95,6 +100,7 @@ On workdays, prices peak in the morning and in the evening. On weekends and publ
 ## Data
 - **Source:** [Energy-Charts API](https://api.energy-charts.info/) (Fraunhofer ISE). Prices of the neighbouring markets: [SMARD](https://www.smard.de/). Price data: Bundesnetzagentur | SMARD.de, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **Backup source:** if Energy-Charts is not available, `prognose.py` and `daten.py` automatically use SMARD for the German data too. Both sources give the same values (compared for parts of 2020, 2025 and 2026).
+- **Extra indicators:** `indikatoren.csv.gz` from SMARD and `ferien.csv` from [OpenHolidays](https://www.openholidaysapi.org/), population-weighted by federal state.
 - **Training data:** `historie.csv.gz` with hourly values since January 2016: price in €/MWh and day-ahead forecasts of load, onshore wind, offshore wind and solar for Germany in MW, plus prices in France, southern Norway and Switzerland. `zeit` is the start of the hour in UTC. Before October 2018, prices are from the former DE-AT-LU bidding zone.
 - **Prices 2025:** `preise_2025.csv` for the notebook and the charts, in the same format.
 - **Processing:** the auction switched from hourly to 15-minute prices for delivery from 1 October 2025. These are averaged to hourly values.
@@ -121,6 +127,7 @@ python features.py                # build calendar features, recreate price_prof
 python modell.py                  # train and evaluate the models (takes a few minutes)
 python batterie.py                # battery dispatch (run modell.py first)
 python prognose.py                # forecast tomorrow's hourly prices (needs internet, best run in the evening)
+python indikatoren.py             # optional: update the extra indicators (use with --indikatoren)
 python daten.py                   # optional: add the latest days to historie.csv.gz
 python -m pytest                  # tests, incl. check against look-ahead leakage
 jupyter notebook 01_daten.ipynb   # optional: introduction, downloads the prices again
@@ -136,6 +143,8 @@ All data is included in the repository, so only `prognose.py`, `daten.py` and th
 | `historie.csv.gz` | Hourly prices (DE-LU, FR, NO2, CH) and load, wind and solar forecasts since 2016 |
 | `daten.py` | Downloads prices and forecasts (Energy-Charts, backup SMARD), extends the history |
 | `modell.py` | Model features, linear regression, XGBoost, evaluation |
+| `indikatoren.py` | Extra indicators, off by default |
+| `indikatoren.csv.gz`, `ferien.csv` | Data for the extra indicators |
 | `prognose.py` | Price forecast for tomorrow |
 | `batterie.py` | Battery dispatch strategy |
 | `test_modell.py`, `test_batterie.py` | Tests |
