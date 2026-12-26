@@ -3,7 +3,8 @@
     python modell.py                  # dauert einige Minuten, schreibt ergebnisse*.csv und prognose_vergleich.png
     python modell.py --indikatoren    # nur Kennzahlen, mit den Zusatz-Indikatoren aus indikatoren.py
 
-Hauptmodell ist die Mischung (Mix): Mittelwert aus XGBoost, XGBoost auf relative Preise und linearer Regression.
+Hauptmodell ist die Mischung (Mix): Mittelwert aus XGBoost, XGBoost auf relative Preise,
+XGBoost mit eigenem Modell fuer Preisspitzen und linearer Regression.
 
 Training: bis zu 10 Jahre Historie. Neuere Daten zaehlen mehr, weil sich das Preisniveau stark
 aendert (2020: 30 €/MWh, 2022: 235 €/MWh). Das Gewicht halbiert sich mit jedem Jahr Alter.
@@ -29,14 +30,16 @@ from sklearn.inspection import permutation_importance
 from sklearn.linear_model import RidgeCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
-from xgboost import XGBRegressor
+from xgboost import XGBClassifier, XGBRegressor
 
 from daten import NACHBARN, lade_historie
 
 EXOGEN = ["load", "wind_onshore", "wind_offshore", "solar"]
 JAHRE = 10            # Laenge der Trainingshistorie
 HALBWERTSZEIT = 1.0   # Jahre
-STREUUNG = "streuung_28d"
+STREUUNG, MITTEL = "streuung_28d", "mittel_28d"  # Preise der letzten 28 Tage
+HILFE = [STREUUNG, MITTEL]  # nur zum Umrechnen, kein Merkmal der Modelle
+SPITZE = 2            # Preisspitze: mehr als 2 Streuungen ueber dem Mittel der letzten 28 Tage
 AUSWERTUNGEN = [("Training bis Sep 2025, Test Okt-Dez 2025", "2025-10-01", "2025-12-31", None, "ergebnisse.csv"),
                 ("Alle 4 Wochen neu trainiert, Test 2026", "2026-01-01", None, 28, "ergebnisse_2026.csv")]
 
@@ -110,10 +113,11 @@ def preisniveau(preis, X, tag):
     neu["aktuell_5d"] = aktueller_preis_bei_last(preis, rl, tag, 5)
     neu["aktuell_2d"] = aktueller_preis_bei_last(preis, rl, tag, 2)
     neu["aktuell_tagesart"] = aktueller_preis_bei_last(preis, rl, tag, 5, tage=60, gleiche_tagesart=6)
-    # Streuung der Stundenpreise in den letzten 28 Tagen, nur zum Skalieren in XGBoostRelativ
+    # Mittel und Streuung der Stundenpreise in den letzten 28 Tagen (HILFE)
     t = preis.groupby(tag).agg(["mean", "var"]).asfreq("D")
     varianz = t["var"].rolling(28, min_periods=14).mean() + t["mean"].rolling(28, min_periods=14).var()
     neu[STREUUNG] = (varianz**0.5).ffill(limit=2).shift(1).reindex(tag).values
+    neu[MITTEL] = t["mean"].rolling(28, min_periods=14).mean().ffill(limit=2).shift(1).reindex(tag).values
     return neu
 
 
@@ -173,7 +177,7 @@ class LineareRegression:
     def fit(self, X, y, sample_weight):
         self.modelle = {
             h: make_pipeline(StandardScaler(), RidgeCV(np.logspace(-1, 3, 13))).fit(
-                X[X["stunde"] == h].drop(columns=["stunde", STREUUNG], errors="ignore"), y[X["stunde"] == h],
+                X[X["stunde"] == h].drop(columns=["stunde", *HILFE], errors="ignore"), y[X["stunde"] == h],
                 ridgecv__sample_weight=sample_weight[X["stunde"] == h])
             for h in range(24)}
         return self
@@ -181,7 +185,7 @@ class LineareRegression:
     def predict(self, X):
         p = pd.Series(np.nan, index=X.index)
         for h, g in X.groupby("stunde"):
-            p[g.index] = self.modelle[h].predict(g.drop(columns=["stunde", STREUUNG], errors="ignore"))
+            p[g.index] = self.modelle[h].predict(g.drop(columns=["stunde", *HILFE], errors="ignore"))
         return p.values
 
 
@@ -196,11 +200,11 @@ class XGBoost(RegressorMixin, BaseEstimator):
     """XGBoost auf den Preis in €/MWh."""
 
     def fit(self, X, y, sample_weight):
-        self.modell_ = xgboost_modell().fit(X.drop(columns=STREUUNG, errors="ignore"), y, sample_weight=sample_weight)
+        self.modell_ = xgboost_modell().fit(X.drop(columns=HILFE, errors="ignore"), y, sample_weight=sample_weight)
         return self
 
     def predict(self, X):
-        return self.modell_.predict(X.drop(columns=STREUUNG, errors="ignore"))
+        return self.modell_.predict(X.drop(columns=HILFE, errors="ignore"))
 
 
 class XGBoostRelativ(RegressorMixin, BaseEstimator):
@@ -213,7 +217,7 @@ class XGBoostRelativ(RegressorMixin, BaseEstimator):
     @staticmethod
     def _relativ(X):
         niveau, streuung = X["aktuell_5d"], X[STREUUNG].clip(lower=5)
-        Z = X.drop(columns=STREUUNG).copy()
+        Z = X.drop(columns=HILFE).copy()
         for c in Z:
             if c.startswith(("preis_", "gestern_", "mittel_7d", "aktuell_")):
                 Z[c] = (Z[c] - niveau) / streuung
@@ -233,12 +237,44 @@ class XGBoostRelativ(RegressorMixin, BaseEstimator):
         return self.modell_.predict(Z) * streuung.values + niveau.values
 
 
+class XGBoostSpitzen(RegressorMixin, BaseEstimator):
+    """Zwei relative Modelle, eins fuer normale Stunden und eins fuer Preisspitzen, gewichtet nach Risiko.
+
+    Ein drittes Modell schaetzt am Vortag, wie wahrscheinlich eine Spitze ist. Bei 20 % Risiko zaehlt
+    das Spitzenmodell 20 % und das normale Modell 80 %.
+    """
+
+    def fit(self, X, y, sample_weight):
+        spitze = ((y - X[MITTEL]) / X[STREUUNG].clip(lower=5) > SPITZE).values
+        self.mit_spitzen_ = spitze.sum() >= 50
+        if self.mit_spitzen_:
+            self.risiko_ = XGBClassifier(n_estimators=300, learning_rate=0.05, max_depth=5, min_child_weight=5,
+                                         subsample=0.8, colsample_bytree=0.8, random_state=0)
+            self.risiko_.fit(XGBoostRelativ._relativ(X)[0], spitze.astype(int), sample_weight=sample_weight)
+            self.spitzen_ = XGBoostRelativ().fit(X[spitze], y[spitze], sample_weight[spitze])
+        self.normal_ = XGBoostRelativ().fit(X[~spitze], y[~spitze], sample_weight[~spitze])
+        return self
+
+    def spitzenrisiko(self, X):
+        """Wahrscheinlichkeit einer Preisspitze je Stunde."""
+        return self.risiko_.predict_proba(XGBoostRelativ._relativ(X)[0])[:, 1] if self.mit_spitzen_ else np.zeros(len(X))
+
+    def predict(self, X):
+        normal = self.normal_.predict(X)
+        if not self.mit_spitzen_:
+            return normal
+        p = self.spitzenrisiko(X)
+        return (1 - p) * normal + p * self.spitzen_.predict(X)
+
+
 # Name: (Modell, Jahre Historie, Halbwertszeit)
 MODELLE = {"Linear regression": (LineareRegression, JAHRE, HALBWERTSZEIT),
            "XGBoost (1 year)": (XGBoost, 1, None),
            "XGBoost": (XGBoost, JAHRE, HALBWERTSZEIT),
-           "XGBoost (relative)": (XGBoostRelativ, JAHRE, HALBWERTSZEIT)}
-MIX, MIX_AUS = "Mix", ["XGBoost", "XGBoost (relative)", "Linear regression"]  # Hauptmodell: Mittelwert
+           "XGBoost (relative)": (XGBoostRelativ, JAHRE, HALBWERTSZEIT),
+           "XGBoost (peaks)": (XGBoostSpitzen, JAHRE, HALBWERTSZEIT)}
+# Hauptmodell: Mittelwert
+MIX, MIX_AUS = "Mix", ["XGBoost", "XGBoost (relative)", "XGBoost (peaks)", "Linear regression"]
 
 
 def trainieren(bauen, X, y, start, jahre=JAHRE, halbwertszeit=HALBWERTSZEIT):
@@ -286,7 +322,7 @@ def grafik(p, titel, datei="prognose_vergleich.png"):
     import matplotlib.pyplot as plt
 
     farben = {"Baseline (24h)": "#a3a3a3", "Linear regression": "#d97706", "XGBoost (1 year)": "#9bb7d4", "XGBoost": "#1f4e79",
-              "XGBoost (relative)": "#7c5cbf", MIX: "#1baf7a"}
+              "XGBoost (relative)": "#7c5cbf", "XGBoost (peaks)": "#c2417a", MIX: "#1baf7a"}
     fig, (a, b) = plt.subplots(2, 1, figsize=(12, 7.5), height_ratios=[3, 2])
     woche = p[p.index >= p.index.max() - pd.Timedelta(days=14)]
     a.plot(woche.index, woche["preis"], color="black", lw=1.8, label="Actual price")
@@ -303,7 +339,7 @@ def grafik(p, titel, datei="prognose_vergleich.png"):
     b.set_xlabel("")
     for ax in (a, b):
         ax.spines[["top", "right"]].set_visible(False)
-        ax.legend(frameon=False, ncol=6, loc="upper left")
+        ax.legend(frameon=False, ncol=7, fontsize=9, loc="upper left")
         ax.set_ylim(top=ax.get_ylim()[1] * 1.15)
     fig.tight_layout()
     fig.savefig(datei, dpi=150)

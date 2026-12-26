@@ -6,7 +6,7 @@ import daten
 import protokoll
 from daten import NACHBARN, lade_historie
 from indikatoren import lade_indikatoren, zusatzmerkmale
-from modell import EXOGEN, liefertag, merkmale, trainieren
+from modell import EXOGEN, XGBoostSpitzen, liefertag, merkmale, trainieren
 from prognose import prognose
 
 
@@ -167,3 +167,15 @@ def test_protokoll_ueberschreibt_keine_prognose(monkeypatch):
     pd.testing.assert_series_equal(log["prognose"], vorher)
     fehler = protokoll.fehler_je_tag(log).loc["2026-12-23"]
     assert np.isclose(fehler["Fehler"], (vorher - voll["preis"].reindex(log.index)).abs().mean())
+
+
+def test_spitzenmodell_erkennt_risiko():
+    """Das Risiko ist eine Wahrscheinlichkeit und in echten Spitzenstunden hoeher als sonst."""
+    df = lade_2025()
+    X = merkmale(df["preis"], df)
+    m = trainieren(XGBoostSpitzen, X, df["preis"], "2025-10-01", jahre=1)
+    ziel = X[liefertag(X.index) >= "2025-10-01"]
+    p = pd.Series(m.spitzenrisiko(ziel), ziel.index)
+    spitze = (df["preis"] - X["mittel_28d"]) / X["streuung_28d"] > 2
+    assert m.mit_spitzen_ and p.between(0, 1).all() and np.isfinite(m.predict(ziel)).all()
+    assert p[spitze[p.index]].mean() > 5 * p[~spitze[p.index]].mean()
