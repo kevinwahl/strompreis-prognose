@@ -65,7 +65,7 @@ The main model is the plain average of four models: XGBoost, XGBoost on relative
 - **Price at similar residual load:** average price of the 40 hours with the most similar residual load in the previous 28 days. It carries the current price level, including fuel costs.
 - **Fast price level:** the same idea, but the weight halves every 2 or 5 days, and one version prefers days of the same type (workday or day off). Plus: how far the last 1, 3 and 7 days were from the 28-day expectation.
 - **Neighbouring markets:** yesterday's prices in France, southern Norway (NO2) and Switzerland
-- **Swiss price for the delivery day:** the Swiss auction closes at 11:00 and publishes from 11:10, before the German auction closes at 12:00. Features: the price itself, its daily mean, its change from yesterday, and yesterday's gap between Germany and Switzerland. If it is missing, `prognose.py` trains without it and says so.
+- **Swiss price for the delivery day:** the Swiss auction closes at 11:00 and publishes from 11:10, before the German auction closes at 12:00. Features: the price itself, its daily mean, its change from yesterday, and yesterday's gap between Germany and Switzerland. If it is missing, `prognose.py` trains without it and says so. The free sources are slower than the exchange: on 27 December 2026, SMARD did not have it at 11:20 or 11:46. Using it before the German auction would need a faster source, such as the exchange itself.
 
 All groups were chosen because they lowered the error on October 2023 to September 2025.
 
