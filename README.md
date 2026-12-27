@@ -85,7 +85,7 @@ All groups were chosen because they lowered the error on October 2023 to Septemb
 | October-December 2025 | 8.9 | 10.0 | -61% |
 | 2026 | 12.1 | 12.9 | -64% |
 
-This still uses the official load forecast, which SMARD already shows in the morning (checked on 27 December 2026 at 10:28). The GFS version is a test and not yet part of the code.
+This still uses the official load forecast, which SMARD already shows in the morning (checked on 27 December 2026 at 10:28). GFS is therefore not built in: the error is higher, and its only advantage is the earlier time.
 
 ## Battery dispatch
 A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and paid at the actual prices. A mixed-integer optimization finds the best schedule.
@@ -113,7 +113,7 @@ A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and pa
 - **Price spikes remain hard.** In 2026, the mix is off by 24 €/MWh on average above 200 €/MWh, and more often too low than too high.
 - **A battery needs the right order of hours, not the exact price.** The longer history and the new features make the price forecast much better, but change the battery revenue with XGBoost by less than 2 percentage points. Even the simple baseline earns 79-86% of the maximum.
 
-**Possible next steps:** daily gas prices with a long history, plant outages, and building the GFS weather forecast into the daily forecast.
+**Possible next steps:** daily gas prices with a long history and plant outages.
 
 ## First insight: prices follow the weekly routine
 ![Average price by hour of day, workdays vs. weekends and holidays](price_profile.png)
