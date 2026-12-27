@@ -15,14 +15,18 @@ def lade_2025():
 
 
 def test_kein_blick_in_die_zukunft():
-    """Preise ab Liefertag (auch der Nachbarn) duerfen die Merkmale des Liefertags nicht veraendern."""
+    """Preise ab Liefertag duerfen die Merkmale des Liefertags nicht veraendern.
+
+    Ausnahme: Schweizer Preise fuer den Liefertag, sie stehen vor der deutschen Auktion fest.
+    """
     df = lade_2025()
-    preise = ["preis", *NACHBARN]
+    preise = ["preis", *(n for n in NACHBARN if n != "preis_ch")]
     for tag in ("2025-03-30", "2025-03-31", "2025-07-15", "2025-10-26", "2025-10-27"):
         a = pd.Timestamp(tag, tz="Europe/Berlin").tz_convert("UTC").tz_localize(None)
         ziel = (df.index >= a) & (df.index < a + pd.Timedelta(hours=23))
         ohne = df.copy()
         ohne.loc[df.index >= a, preise] = np.nan
+        ohne.loc[liefertag(df.index) > pd.Timestamp(tag), "preis_ch"] = np.nan
         X = merkmale(df["preis"], df)[ziel]
         assert X.notna().all(axis=None)
         pd.testing.assert_frame_equal(X, merkmale(ohne["preis"], ohne)[ziel])
@@ -34,6 +38,8 @@ def test_neue_merkmale_von_hand():
     t, gestern = "2025-07-15 10:00", "2025-07-14 10:00"
     assert X.loc[t, "preis_fr_d1"] == df.loc[gestern, "preis_fr"]
     assert np.isclose(X.loc[t, "rl_aenderung"], X.loc[t, "residuallast"] - X.loc[gestern, "residuallast"])
+    assert X.loc[t, "preis_ch_heute"] == df.loc[t, "preis_ch"]
+    assert np.isclose(X.loc[t, "aenderung_ch"], df.loc[t, "preis_ch"] - df.loc[gestern, "preis_ch"])
     assert X.loc[t, "rl_nachher"] == X.loc["2025-07-15 11:00", "residuallast"]
     # 28 Tage vor dem Liefertag (Beginn 22 Uhr UTC), die 40 aehnlichsten Stunden
     vorher = (X.index >= "2025-06-16 22:00") & (X.index < "2025-07-14 22:00")
@@ -55,6 +61,14 @@ def test_prognose_hat_alle_stunden():
     for tag, n in (("2025-03-30", 23), ("2025-07-15", 24), ("2025-10-26", 25)):
         p = prognose(df["preis"], df, tag)
         assert len(p) == n and p.notna().all()
+
+
+def test_prognose_ohne_schweizer_preise(capsys):
+    """Vor 11:10 Uhr fehlen die Schweizer Preise, die Prognose muss trotzdem laufen."""
+    df = lade_2025()
+    df.loc[liefertag(df.index) >= pd.Timestamp("2025-07-15"), "preis_ch"] = np.nan
+    p = prognose(df["preis"], df, "2025-07-15")
+    assert len(p) == 24 and p.notna().all() and "ohne sie" in capsys.readouterr().out
 
 
 def test_training_nur_mit_frueheren_tagen_und_neuere_zaehlen_mehr():
@@ -85,7 +99,8 @@ def test_historie_wird_nahtlos_ergaenzt(monkeypatch):
     monkeypatch.setattr(daten, "lade_historie", lambda: gekuerzt)
     monkeypatch.setattr(daten, "lade_preise", lambda a, b: ausschnitt(a, b)["preis"])
     monkeypatch.setattr(daten, "lade_prognosen", lambda a, b: ausschnitt(a, b)[EXOGEN])
-    monkeypatch.setattr(daten, "lade_nachbarn", lambda a, b: ausschnitt(a, b)[list(NACHBARN)])
+    monkeypatch.setattr(daten, "lade_nachbarn", lambda a, b, ch: pd.concat(
+        [ausschnitt(a, b)[["preis_fr", "preis_no2"]], ausschnitt(a, ch)["preis_ch"]], axis=1))
 
     df = daten.aktuelle_historie(preise_bis="2026-12-22", prognosen_bis="2026-12-23")
     pd.testing.assert_frame_equal(df[EXOGEN], voll[EXOGEN], check_freq=False)

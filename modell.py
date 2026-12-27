@@ -15,7 +15,8 @@ Auswertung (nie gemischt, trainiert wird immer nur mit frueheren Tagen):
 2. Test auf 2026, Modelle alle 4 Wochen neu trainiert (wie im Betrieb).
 
 Am Vortag (D-1) werden alle Stunden des Liefertags D auf einmal vorhergesagt. Genutzt werden
-nur Preise bis einschliesslich D-1 (auch der Nachbarlaender) und die Day-Ahead-Prognosen fuer Last, Wind und Solar.
+nur Preise bis einschliesslich D-1 (auch der Nachbarlaender), die Day-Ahead-Prognosen fuer Last, Wind und Solar
+und die Schweizer Preise fuer D: Diese Auktion schliesst um 11 Uhr, ihr Ergebnis kommt ab 11:10 Uhr.
 Achtung: Die offiziellen Wind-/Solarprognosen erscheinen meist erst am Abend von D-1, also nach
 der Auktion (12 Uhr). Wer vor der Auktion handeln will, braucht eine fruehere Wetterprognose.
 Liefertage und Stunden sind deutsche Ortszeit.
@@ -35,6 +36,8 @@ from xgboost import XGBClassifier, XGBRegressor
 from daten import NACHBARN, lade_historie
 
 EXOGEN = ["load", "wind_onshore", "wind_offshore", "solar"]
+# Merkmale aus dem Schweizer Preis fuer den Liefertag selbst
+SCHWEIZ = ["preis_ch_heute", "preis_ch_heute_mittel", "aenderung_ch", "abstand_ch_gestern"]
 JAHRE = 10            # Laenge der Trainingshistorie
 HALBWERTSZEIT = 1.0   # Jahre
 STREUUNG, MITTEL = "streuung_28d", "mittel_28d"  # Preise der letzten 28 Tage
@@ -167,6 +170,11 @@ def merkmale(preis, exo=None):
         X["preis_aehnliche_last"] = preis_bei_aehnlicher_last(preis, rl, tag)
         for name in NACHBARN:
             X[f"{name}_d1"], X[f"{name}_mittel"] = _vortag(exo[name].reindex(preis.index), tag, stunde)
+        ch = exo["preis_ch"].reindex(preis.index)
+        X["preis_ch_heute"] = ch
+        X["preis_ch_heute_mittel"] = ch.groupby(tag).transform("mean")
+        X["aenderung_ch"] = ch - X["preis_ch_d1"]
+        X["abstand_ch_gestern"] = X["preis_d1"] - X["preis_ch_d1"]
         X = X.join(preisniveau(preis, X, tag))
     return X
 
@@ -221,7 +229,7 @@ class XGBoostRelativ(RegressorMixin, BaseEstimator):
         for c in Z:
             if c.startswith(("preis_", "gestern_", "mittel_7d", "aktuell_")):
                 Z[c] = (Z[c] - niveau) / streuung
-            elif c.startswith("niveau_"):
+            elif c.startswith("niveau_") or c in ("aenderung_ch", "abstand_ch_gestern"):
                 Z[c] = Z[c] / streuung
         return Z, niveau, streuung
 

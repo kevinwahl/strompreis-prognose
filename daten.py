@@ -89,9 +89,17 @@ def lade_smard(start, end, filter_nr, region="DE"):
     return pd.concat(spalten, axis=1, sort=True)
 
 
-def lade_nachbarn(start, end):
-    """Day-Ahead-Preise (€/MWh) in Frankreich, Suednorwegen (NO2) und der Schweiz."""
-    return lade_smard(start, end, NACHBARN)
+def lade_nachbarn(start, end, schweiz_bis):
+    """Day-Ahead-Preise (€/MWh) in Frankreich, Suednorwegen (NO2) und der Schweiz.
+
+    Die Schweizer Auktion schliesst um 11 Uhr, eine Stunde vor der deutschen. Ihre Preise fuer den
+    Liefertag sind also vorher bekannt und werden bis einschliesslich `schweiz_bis` geladen.
+    """
+    teile = []
+    if start <= pd.Timestamp(end):
+        teile.append(lade_smard(start, end, {k: nr for k, nr in NACHBARN.items() if k != "preis_ch"}))
+    teile.append(lade_smard(start, schweiz_bis, {"preis_ch": NACHBARN["preis_ch"]}))
+    return pd.concat(teile, axis=1, sort=True)
 
 
 def _lade_deutschland(neu, preise_bis, prognosen_bis):
@@ -122,8 +130,7 @@ def aktuelle_historie(preise_bis, prognosen_bis):
     teile = _lade_deutschland(neu, preise_bis, prognosen_bis)
     if not teile:
         return df
-    if neu <= pd.Timestamp(preise_bis):
-        teile.append(lade_nachbarn(neu, preise_bis))
+    teile.append(lade_nachbarn(neu, preise_bis, prognosen_bis))
     neue = pd.concat(teile, axis=1, sort=True).reindex(columns=df.columns)
     return pd.concat([df, neue]).rename_axis("zeit")
 

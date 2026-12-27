@@ -10,7 +10,7 @@ import argparse
 import pandas as pd
 
 from daten import aktuelle_historie
-from modell import EXOGEN, MIX_AUS, MODELLE, liefertag, merkmale, trainieren
+from modell import EXOGEN, MIX_AUS, MODELLE, SCHWEIZ, liefertag, merkmale, trainieren
 
 
 def prognose(preis, exo, tag, indikatoren=None):
@@ -25,6 +25,9 @@ def prognose(preis, exo, tag, indikatoren=None):
     if indikatoren is not None:
         from indikatoren import zusatzmerkmale
         X = zusatzmerkmale(X, exo, indikatoren, liefertag(X.index))
+    if exo["preis_ch"].reindex(ziel).isna().any():
+        print("Hinweis: Schweizer Preise fuer den Liefertag fehlen noch (ab etwa 11:10 Uhr), Prognose ohne sie.")
+        X = X.drop(columns=SCHWEIZ)
     X_ziel = X.loc[ziel]
     fehlt = [c for c in EXOGEN if exo[c].reindex(ziel).isna().any()]
     if fehlt:
