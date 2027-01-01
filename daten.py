@@ -1,7 +1,7 @@
 """Laedt Day-Ahead-Preise sowie Last-, Wind- und Solarprognosen von Energy-Charts
 und die Day-Ahead-Preise der Nachbarlaender von SMARD (Bundesnetzagentur).
 
-Faellt Energy-Charts aus, kommen auch die deutschen Werte von SMARD. Beide Quellen liefern
+Faellt Energy-Charts aus oder fehlen dort Werte, kommen auch die deutschen Werte von SMARD. Beide Quellen liefern
 dieselben Zahlen (verglichen fuer Teile von 2020, 2025 und 2026).
 
     python daten.py       # ergaenzt historie.csv.gz (ab 2016) bis heute
@@ -16,7 +16,8 @@ import requests
 HISTORIE = "historie.csv.gz"
 API = "https://api.energy-charts.info"
 SMARD = "https://www.smard.de/app/chart_data"
-PROGNOSEN = ["load", "wind_onshore", "wind_offshore", "solar"]
+WETTER = ["wind_onshore", "wind_offshore", "solar"]
+PROGNOSEN = ["load", *WETTER]
 # Spalte: SMARD-Filter. Region "DE", denn "DE-LU" enthaelt auch die Last von Luxemburg.
 SMARD_DE = {"preis": 4169, "load": 411, "wind_onshore": 123, "wind_offshore": 3791, "solar": 125}
 NACHBARN = {"preis_fr": 254, "preis_no2": 4997, "preis_ch": 259}
@@ -72,10 +73,15 @@ def lade_prognosen(start, end):
     return pd.concat(spalten, axis=1)
 
 
+def _grenzen(start, end):
+    """Beginn und Ende (UTC) der Liefertage `start` bis `end`, `end` einschliesslich."""
+    return tuple(t.tz_localize("Europe/Berlin").tz_convert("UTC").tz_localize(None) for t in
+                 (pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize() + pd.Timedelta(days=1)))
+
+
 def lade_smard(start, end, filter_nr, region="DE"):
     """Stundenwerte von SMARD fuer die Spalten in `filter_nr`, `end` einschliesslich."""
-    a, b = (t.tz_localize("Europe/Berlin").tz_convert("UTC").tz_localize(None) for t in
-            (pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize() + pd.Timedelta(days=1)))
+    a, b = _grenzen(start, end)
     spalten = []
     for name, nr in filter_nr.items():
         wochen = _get(f"{SMARD}/{nr}/{region}/index_hour.json")["timestamps"]  # eine Datei je Woche
@@ -89,25 +95,41 @@ def lade_smard(start, end, filter_nr, region="DE"):
     return pd.concat(spalten, axis=1, sort=True)
 
 
-def lade_nachbarn(start, end):
-    """Day-Ahead-Preise (€/MWh) in Frankreich, Suednorwegen (NO2) und der Schweiz."""
-    return lade_smard(start, end, NACHBARN)
+def lade_nachbarn(start, end, schweiz_bis):
+    """Day-Ahead-Preise (€/MWh) in Frankreich, Suednorwegen (NO2) und der Schweiz.
+
+    Die Schweizer Auktion schliesst um 11 Uhr, eine Stunde vor der deutschen. Ihre Preise fuer den
+    Liefertag sind also vorher bekannt und werden bis einschliesslich `schweiz_bis` geladen.
+    """
+    teile = []
+    if start <= pd.Timestamp(end):
+        teile.append(lade_smard(start, end, {k: nr for k, nr in NACHBARN.items() if k != "preis_ch"}))
+    teile.append(lade_smard(start, schweiz_bis, {"preis_ch": NACHBARN["preis_ch"]}))
+    return pd.concat(teile, axis=1, sort=True)
 
 
 def _lade_deutschland(neu, preise_bis, prognosen_bis):
-    """Fehlende deutsche Preise und Prognosen: erst Energy-Charts, bei Ausfall alles von SMARD."""
-    preise, prognosen = neu <= pd.Timestamp(preise_bis), neu <= pd.Timestamp(prognosen_bis)
+    """Fehlende deutsche Preise und Prognosen: erst Energy-Charts, Ausfaelle und Luecken von SMARD."""
+    bis = {"preis": pd.Timestamp(preise_bis), **dict.fromkeys(PROGNOSEN, pd.Timestamp(prognosen_bis))}
+    bis = {spalte: ende for spalte, ende in bis.items() if neu <= ende}
+    if not bis:
+        return []
+    df = pd.DataFrame(columns=list(bis), index=pd.DatetimeIndex([], name="zeit"), dtype=float)
     try:
-        teile = [lade_preise(neu, preise_bis)] if preise else []
-        if prognosen:
-            teile.append(lade_prognosen(f"{neu:%Y-%m-%d}", f"{pd.Timestamp(prognosen_bis):%Y-%m-%d}"))
-        return teile
+        teile = [lade_preise(neu, preise_bis)] if "preis" in bis else []
+        if "load" in bis:
+            teile.append(lade_prognosen(f"{neu:%Y-%m-%d}", f"{bis['load']:%Y-%m-%d}"))
+        df = pd.concat(teile, axis=1, sort=True)
     except QuelleNichtErreichbar as e:
         print(f"{e} Nutze stattdessen SMARD.")
-    teile = [lade_smard(neu, preise_bis, {"preis": SMARD_DE["preis"]})] if preise else []
-    if prognosen:
-        teile.append(lade_smard(neu, prognosen_bis, {k: SMARD_DE[k] for k in PROGNOSEN}))
-    return teile
+    # Energy-Charts kann auch mit Erfolg antworten, obwohl einzelne Tage oder Spalten fehlen
+    luecken = [s for s, ende in bis.items()
+               if df[s].reindex(pd.date_range(*_grenzen(neu, ende), freq="1h", inclusive="left")).isna().any()]
+    if luecken and len(df):
+        print(f"Bei Energy-Charts fehlen Werte ({', '.join(luecken)}). Ergaenze sie von SMARD.")
+    for ende in sorted({bis[s] for s in luecken}):
+        df = df.combine_first(lade_smard(neu, ende, {s: SMARD_DE[s] for s in luecken if bis[s] == ende}))
+    return [df]
 
 
 def lade_historie():
@@ -122,8 +144,7 @@ def aktuelle_historie(preise_bis, prognosen_bis):
     teile = _lade_deutschland(neu, preise_bis, prognosen_bis)
     if not teile:
         return df
-    if neu <= pd.Timestamp(preise_bis):
-        teile.append(lade_nachbarn(neu, preise_bis))
+    teile.append(lade_nachbarn(neu, preise_bis, prognosen_bis))
     neue = pd.concat(teile, axis=1, sort=True).reindex(columns=df.columns)
     return pd.concat([df, neue]).rename_axis("zeit")
 

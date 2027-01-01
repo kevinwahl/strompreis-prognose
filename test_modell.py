@@ -1,13 +1,16 @@
 """python -m pytest test_modell.py"""
 import numpy as np
 import pandas as pd
+import pytest
+from xgboost import XGBRegressor
 
 import daten
+import gfs
 import protokoll
 from daten import NACHBARN, lade_historie
 from indikatoren import lade_indikatoren, zusatzmerkmale
-from modell import EXOGEN, liefertag, merkmale, trainieren
-from prognose import prognose
+from modell import EXOGEN, XGBoostSpitzen, liefertag, merkmale, trainieren
+from prognose import mit_ersatz, prognose
 
 
 def lade_2025():
@@ -15,14 +18,18 @@ def lade_2025():
 
 
 def test_kein_blick_in_die_zukunft():
-    """Preise ab Liefertag (auch der Nachbarn) duerfen die Merkmale des Liefertags nicht veraendern."""
+    """Preise ab Liefertag duerfen die Merkmale des Liefertags nicht veraendern.
+
+    Ausnahme: Schweizer Preise fuer den Liefertag, sie stehen vor der deutschen Auktion fest.
+    """
     df = lade_2025()
-    preise = ["preis", *NACHBARN]
+    preise = ["preis", *(n for n in NACHBARN if n != "preis_ch")]
     for tag in ("2025-03-30", "2025-03-31", "2025-07-15", "2025-10-26", "2025-10-27"):
         a = pd.Timestamp(tag, tz="Europe/Berlin").tz_convert("UTC").tz_localize(None)
         ziel = (df.index >= a) & (df.index < a + pd.Timedelta(hours=23))
         ohne = df.copy()
         ohne.loc[df.index >= a, preise] = np.nan
+        ohne.loc[liefertag(df.index) > pd.Timestamp(tag), "preis_ch"] = np.nan
         X = merkmale(df["preis"], df)[ziel]
         assert X.notna().all(axis=None)
         pd.testing.assert_frame_equal(X, merkmale(ohne["preis"], ohne)[ziel])
@@ -34,6 +41,8 @@ def test_neue_merkmale_von_hand():
     t, gestern = "2025-07-15 10:00", "2025-07-14 10:00"
     assert X.loc[t, "preis_fr_d1"] == df.loc[gestern, "preis_fr"]
     assert np.isclose(X.loc[t, "rl_aenderung"], X.loc[t, "residuallast"] - X.loc[gestern, "residuallast"])
+    assert X.loc[t, "preis_ch_heute"] == df.loc[t, "preis_ch"]
+    assert np.isclose(X.loc[t, "aenderung_ch"], df.loc[t, "preis_ch"] - df.loc[gestern, "preis_ch"])
     assert X.loc[t, "rl_nachher"] == X.loc["2025-07-15 11:00", "residuallast"]
     # 28 Tage vor dem Liefertag (Beginn 22 Uhr UTC), die 40 aehnlichsten Stunden
     vorher = (X.index >= "2025-06-16 22:00") & (X.index < "2025-07-14 22:00")
@@ -55,6 +64,14 @@ def test_prognose_hat_alle_stunden():
     for tag, n in (("2025-03-30", 23), ("2025-07-15", 24), ("2025-10-26", 25)):
         p = prognose(df["preis"], df, tag)
         assert len(p) == n and p.notna().all()
+
+
+def test_prognose_ohne_schweizer_preise(capsys):
+    """Vor 11:10 Uhr fehlen die Schweizer Preise, die Prognose muss trotzdem laufen."""
+    df = lade_2025()
+    df.loc[liefertag(df.index) >= pd.Timestamp("2025-07-15"), "preis_ch"] = np.nan
+    p = prognose(df["preis"], df, "2025-07-15")
+    assert len(p) == 24 and p.notna().all() and "ohne sie" in capsys.readouterr().out
 
 
 def test_training_nur_mit_frueheren_tagen_und_neuere_zaehlen_mehr():
@@ -85,7 +102,8 @@ def test_historie_wird_nahtlos_ergaenzt(monkeypatch):
     monkeypatch.setattr(daten, "lade_historie", lambda: gekuerzt)
     monkeypatch.setattr(daten, "lade_preise", lambda a, b: ausschnitt(a, b)["preis"])
     monkeypatch.setattr(daten, "lade_prognosen", lambda a, b: ausschnitt(a, b)[EXOGEN])
-    monkeypatch.setattr(daten, "lade_nachbarn", lambda a, b: ausschnitt(a, b)[list(NACHBARN)])
+    monkeypatch.setattr(daten, "lade_nachbarn", lambda a, b, ch: pd.concat(
+        [ausschnitt(a, b)[["preis_fr", "preis_no2"]], ausschnitt(a, ch)["preis_ch"]], axis=1))
 
     df = daten.aktuelle_historie(preise_bis="2026-12-22", prognosen_bis="2026-12-23")
     pd.testing.assert_frame_equal(df[EXOGEN], voll[EXOGEN], check_freq=False)
@@ -123,6 +141,51 @@ def test_smard_springt_bei_ausfall_ein(monkeypatch):
 
     df = daten.aktuelle_historie(preise_bis="2026-12-24", prognosen_bis="2026-12-24")
     pd.testing.assert_frame_equal(df, voll, check_freq=False)
+
+
+def test_smard_fuellt_luecken_von_energy_charts(monkeypatch):
+    """Ohne Internet: Energy-Charts antwortet, aber der letzte Tag und eine Solarstunde fehlen."""
+    voll = lade_historie().loc[:"2026-12-23 22:00"]
+    neu = voll.loc["2026-12-21 23:00":]
+    heute = neu.index < "2026-12-22 23:00"
+    prognosen = neu.loc[heute, EXOGEN].copy()
+    prognosen.iloc[5, 3] = np.nan
+    geladen = []
+
+    def smard(start, end, filter_nr, region="DE"):
+        geladen.append(set(filter_nr))
+        return neu[list(filter_nr)] + 1  # an der 1 ist die Quelle erkennbar
+
+    monkeypatch.setattr(daten, "lade_historie", lambda: voll[voll.index < neu.index[0]])
+    monkeypatch.setattr(daten, "lade_preise", lambda a, b: neu.loc[heute, "preis"])
+    monkeypatch.setattr(daten, "lade_prognosen", lambda a, b: prognosen)
+    monkeypatch.setattr(daten, "lade_nachbarn", lambda a, b, ch: neu[list(NACHBARN)])
+    monkeypatch.setattr(daten, "lade_smard", smard)
+    df = daten.aktuelle_historie(preise_bis="2026-12-22", prognosen_bis="2026-12-23").loc[neu.index]
+    assert geladen == [set(EXOGEN)]  # Preise waren vollstaendig
+    erwartet = neu[EXOGEN].add(np.where(heute, 0, 1), axis=0)
+    erwartet.iloc[5, 3] = neu["solar"].iloc[5] + 1
+    pd.testing.assert_frame_equal(df[EXOGEN], erwartet, check_freq=False)
+
+
+def test_gfs_springt_nur_ein_wenn_offizielle_prognosen_fehlen(monkeypatch):
+    """Ohne Internet: Wetterlaeufe aus dem Archiv, zwei Tage ohne offizielle Wind- und Solarprognosen."""
+    monkeypatch.setattr(gfs, "lade_lauf", lambda tag: pytest.fail("kein Download erwartet"))
+    monkeypatch.setattr(gfs, "_baeume", lambda: XGBRegressor(n_estimators=60, n_jobs=-1))
+    df = lade_historie().loc["2024-12":"2026-12-22 22:00"]
+    tag = pd.Timestamp("2026-12-22")
+    gleich, quelle = mit_ersatz(df, tag)
+    assert gleich is df and quelle == "offiziell"
+
+    leer = df.copy()
+    offen = liefertag(df.index) >= tag - pd.Timedelta(days=1)
+    leer.loc[offen, daten.WETTER] = np.nan
+    voll, quelle = mit_ersatz(leer, tag)
+    assert quelle == "GFS" and voll[daten.WETTER].notna().all(axis=None)
+    pd.testing.assert_frame_equal(voll[~offen], df[~offen])
+    abweichung = (voll.loc[offen, "wind_onshore"] - df.loc[offen, "wind_onshore"]).abs().mean()
+    assert abweichung < 0.4 * df["wind_onshore"].mean()
+    assert prognose(df["preis"], voll, tag).notna().all()
 
 
 def test_indikatoren_ohne_blick_in_die_zukunft():
@@ -167,3 +230,15 @@ def test_protokoll_ueberschreibt_keine_prognose(monkeypatch):
     pd.testing.assert_series_equal(log["prognose"], vorher)
     fehler = protokoll.fehler_je_tag(log).loc["2026-12-23"]
     assert np.isclose(fehler["Fehler"], (vorher - voll["preis"].reindex(log.index)).abs().mean())
+
+
+def test_spitzenmodell_erkennt_risiko():
+    """Das Risiko ist eine Wahrscheinlichkeit und in echten Spitzenstunden hoeher als sonst."""
+    df = lade_2025()
+    X = merkmale(df["preis"], df)
+    m = trainieren(XGBoostSpitzen, X, df["preis"], "2025-10-01", jahre=1)
+    ziel = X[liefertag(X.index) >= "2025-10-01"]
+    p = pd.Series(m.spitzenrisiko(ziel), ziel.index)
+    spitze = (df["preis"] - X["mittel_28d"]) / X["streuung_28d"] > 2
+    assert m.mit_spitzen_ and p.between(0, 1).all() and np.isfinite(m.predict(ziel)).all()
+    assert p[spitze[p.index]].mean() > 5 * p[~spitze[p.index]].mean()

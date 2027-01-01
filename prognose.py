@@ -2,15 +2,36 @@
 
     python prognose.py
 
-Laedt die neuesten Daten, trainiert die drei Modelle der Mischung mit 10 Jahren Historie
+Laedt die neuesten Daten, trainiert die vier Modelle der Mischung mit 10 Jahren Historie
 und schreibt den Mittelwert ihrer Prognosen in prognose_<tag>.csv.
 """
 import argparse
 
 import pandas as pd
 
-from daten import aktuelle_historie
-from modell import EXOGEN, MIX_AUS, MODELLE, liefertag, merkmale, trainieren
+from daten import WETTER, aktuelle_historie
+from modell import EXOGEN, MIX_AUS, MODELLE, SCHWEIZ, liefertag, merkmale, trainieren
+
+
+def mit_ersatz(exo, tag):
+    """Fehlen offizielle Wind- oder Solarprognosen fuer den Liefertag, springt das Wettermodell GFS ein.
+
+    Gibt die ergaenzte Tabelle und die Quelle fuer den Liefertag zurueck. Auch die zwei Tage davor werden
+    gefuellt, denn das Modell vergleicht mit dem Vortag. Offizielle Werte werden nie ersetzt.
+    """
+    tag = pd.Timestamp(tag)
+    lt = liefertag(exo.index)
+    fenster = exo[(lt >= tag - pd.Timedelta(days=2)) & (lt <= tag)]
+    tage = liefertag(fenster.index[fenster[WETTER].isna().any(axis=1)]).unique()
+    last = exo.loc[lt == tag, "load"]
+    if not len(tage) or not len(last) or last.isna().any():
+        return exo, "offiziell"  # ohne Lastprognose hilft auch GFS nicht, prognose() meldet das
+    print(f"Hinweis: Offizielle Wind-/Solarprognosen fehlen noch ({', '.join(f'{t:%d.%m.}' for t in tage)}), "
+          "Ersatz aus dem Wettermodell GFS.")
+    from gfs import ersatzprognose
+    exo = exo.copy()
+    exo[WETTER] = exo[WETTER].fillna(ersatzprognose(tage, exo))
+    return exo, "GFS" if tag in tage else "offiziell"
 
 
 def prognose(preis, exo, tag, indikatoren=None):
@@ -25,6 +46,9 @@ def prognose(preis, exo, tag, indikatoren=None):
     if indikatoren is not None:
         from indikatoren import zusatzmerkmale
         X = zusatzmerkmale(X, exo, indikatoren, liefertag(X.index))
+    if exo["preis_ch"].reindex(ziel).isna().any():
+        print("Hinweis: Schweizer Preise fuer den Liefertag fehlen noch (ab etwa 11:10 Uhr), Prognose ohne sie.")
+        X = X.drop(columns=SCHWEIZ)
     X_ziel = X.loc[ziel]
     fehlt = [c for c in EXOGEN if exo[c].reindex(ziel).isna().any()]
     if fehlt:
@@ -47,6 +71,7 @@ if __name__ == "__main__":
     args = p.parse_args()
     tag = args.tag
     df = aktuelle_historie(preise_bis=tag - pd.Timedelta(days=1), prognosen_bis=tag)
+    df, _ = mit_ersatz(df, tag)
     ind = None
     if args.indikatoren:
         from indikatoren import aktuelle_indikatoren
