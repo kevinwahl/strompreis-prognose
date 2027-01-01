@@ -6,12 +6,17 @@ dieselben Zahlen (verglichen fuer Teile von 2020, 2025 und 2026).
 
     python daten.py       # ergaenzt historie.csv.gz (ab 2016) bis heute
 
-Beide APIs sind kostenlos und brauchen keinen Schluessel.
+Diese beiden APIs sind kostenlos und brauchen keinen Schluessel.
+
+Main source for the German values is ENTSO-E, if a token is available (see entsoe.py).
+Without a token, or if ENTSO-E fails, everything works as described above.
 """
 import time
 
 import pandas as pd
 import requests
+
+import entsoe
 
 HISTORIE = "historie.csv.gz"
 API = "https://api.energy-charts.info"
@@ -115,11 +120,36 @@ def lade_historie():
     return pd.read_csv(HISTORIE, parse_dates=["zeit"], index_col="zeit")
 
 
+def _lade_mit_entsoe(neu, preise_bis, prognosen_bis):
+    """German prices and forecasts from ENTSO-E. Failures and gaps are filled from the other sources."""
+    last_day = {"preis": pd.Timestamp(preise_bis), **dict.fromkeys(entsoe.FORECASTS, pd.Timestamp(prognosen_bis))}
+    last_day = {column: day for column, day in last_day.items() if neu <= day}
+    if not last_day:
+        return []
+    token = entsoe.read_token()
+    if not token:
+        print("No ENTSO-E token found (see entsoe.py). Using Energy-Charts.")
+        return _lade_deutschland(neu, preise_bis, prognosen_bis)
+    try:
+        parts = [entsoe.load_prices(token, neu, preise_bis)] if "preis" in last_day else []
+        if "load" in last_day:
+            parts.append(entsoe.load_forecasts(token, neu, prognosen_bis))
+    except entsoe.EntsoeError as e:
+        print(f"{e} Using Energy-Charts instead.")
+        return _lade_deutschland(neu, preise_bis, prognosen_bis)
+    df = pd.concat(parts, axis=1, sort=True)
+    gaps = [c for c, day in last_day.items() if df[c].reindex(entsoe.hours(neu, day)).isna().any()]
+    if gaps:
+        print(f"ENTSO-E has missing values ({', '.join(gaps)}). Filling them from Energy-Charts.")
+        df = df.combine_first(pd.concat(_lade_deutschland(neu, preise_bis, prognosen_bis), axis=1, sort=True))
+    return [df]
+
+
 def aktuelle_historie(preise_bis, prognosen_bis):
     """Historie plus alle fehlenden Tage bis einschliesslich der angegebenen Liefertage."""
     df = lade_historie()
     neu = (df.index[-1].tz_localize("UTC").tz_convert("Europe/Berlin") + pd.Timedelta(hours=1)).tz_localize(None)
-    teile = _lade_deutschland(neu, preise_bis, prognosen_bis)
+    teile = _lade_mit_entsoe(neu, preise_bis, prognosen_bis)
     if not teile:
         return df
     if neu <= pd.Timestamp(preise_bis):

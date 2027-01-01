@@ -105,6 +105,17 @@ On workdays, prices peak in the morning and in the evening. On weekends and publ
 `features.py` shows this effect. The models in `modell.py` therefore use hour, weekday and nationwide public holidays, all in local time (Europe/Berlin).
 
 ## Data
+**New data comes from the [ENTSO-E Transparency Platform](https://transparency.entsoe.eu/)**, where transmission system operators and power exchanges must publish it by EU law ([Regulation 543/2013](https://eur-lex.europa.eu/eli/reg/2013/543/oj)). This needs a free personal token. Without one, or if ENTSO-E is down or has gaps, the programs use Energy-Charts and then SMARD, and say so. All results above are based on the stored history, whose German values were loaded from Energy-Charts.
+
+`compare_sources.py` checks whether the source changes the forecast error: same models, same test hours, only the source differs. This comparison has not been run yet. A large change is unlikely, because both sources should show the same forecasts from the same grid operators. The expected benefit is an official source and one more backup.
+
+| ENTSO-E data | Published at the latest (day before delivery) | Before the 12:00 auction? |
+|---|---|---|
+| [Load forecast](https://transparencyplatform.zendesk.com/hc/en-us/articles/16647979768084) | 2 hours before the auction closes, so 10:00 | yes |
+| [Wind and solar forecast](https://transparencyplatform.zendesk.com/hc/en-us/articles/16648445340180) | 18:00 | **no** |
+
+The new source therefore does not remove the limitation on wind and solar forecasts described above. Sources of the data stored in this repository:
+
 - **Source:** [Energy-Charts API](https://api.energy-charts.info/) (Fraunhofer ISE). Prices of the neighbouring markets: [SMARD](https://www.smard.de/). Price data: Bundesnetzagentur | SMARD.de, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **Backup source:** if Energy-Charts is not available, `prognose.py` and `daten.py` automatically use SMARD for the German data too. Both sources give the same values (compared for parts of 2020, 2025 and 2026).
 - **Extra indicators:** `indikatoren.csv.gz` from SMARD and `ferien.csv` from [OpenHolidays](https://www.openholidaysapi.org/), population-weighted by federal state.
@@ -137,10 +148,14 @@ python prognose.py                # forecast tomorrow's hourly prices (needs int
 python protokoll.py               # daily log: store tomorrow's forecast, compare past ones with actual prices
 python indikatoren.py             # optional: update the extra indicators (use with --indikatoren)
 python daten.py                   # optional: add the latest days to historie.csv.gz
+python entsoe.py                  # optional: check the ENTSO-E token
+python compare_sources.py         # optional: compare ENTSO-E with the stored history (needs the token)
 python -m pytest                  # tests, incl. check against look-ahead leakage
 jupyter notebook 01_daten.ipynb   # optional: introduction, downloads the prices again
 ```
-All data is included in the repository, so only `prognose.py`, `daten.py` and the notebook need internet.
+All data is included in the repository, so only the programs that load new data need internet.
+
+**ENTSO-E token (optional):** register on the [Transparency Platform](https://transparency.entsoe.eu/), [request API access](https://transparencyplatform.zendesk.com/hc/en-us/articles/12845911031188-How-to-get-security-token) and create a token under "My Account". Copy `.env.example` to `.env` and enter the token there. Git ignores `.env`, so the token stays on your computer.
 
 ## Project structure
 | File | Content |
@@ -149,14 +164,17 @@ All data is included in the repository, so only `prognose.py`, `daten.py` and th
 | `preise_2025.csv` | Hourly day-ahead prices for 2025 |
 | `features.py` | Calendar features and the price profile chart |
 | `historie.csv.gz` | Hourly prices (DE-LU, FR, NO2, CH) and load, wind and solar forecasts since 2016 |
-| `daten.py` | Downloads prices and forecasts (Energy-Charts, backup SMARD), extends the history |
+| `daten.py` | Extends the history: ENTSO-E, then Energy-Charts, then SMARD |
+| `entsoe.py` | Downloads prices and forecasts from ENTSO-E (main source, needs a token) |
+| `compare_sources.py` | Compares ENTSO-E with the stored history: values and forecast error |
+| `.env.example` | Template for the file with the ENTSO-E token |
 | `modell.py` | Model features, linear regression, XGBoost, evaluation |
 | `indikatoren.py` | Extra indicators, off by default |
 | `indikatoren.csv.gz`, `ferien.csv` | Data for the extra indicators |
 | `prognose.py` | Price forecast for tomorrow |
 | `protokoll.py` | Daily log of real forecasts and their error (writes `protokoll.csv`) |
 | `batterie.py` | Battery dispatch strategy |
-| `test_modell.py`, `test_batterie.py` | Tests |
+| `test_modell.py`, `test_batterie.py`, `test_entsoe.py`, `conftest.py` | Tests |
 | `plot_preise.py` | Price chart for 2025 |
 | `ROADMAP.md` | Planned steps and evaluation rules |
 
