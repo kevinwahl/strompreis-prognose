@@ -2,7 +2,7 @@
 
 Forecasting hourly day-ahead electricity prices for the German-Luxembourg bidding zone with Python and machine learning.
 
-**Status (December 2026):** forecast models and battery dispatch are done. The main model averages three XGBoost models and linear regression, trained on up to 10 years of data. It cuts the baseline error by 65% on October-December 2025 and by 66% on 2026. A battery scheduled with it earns 94-97% of the maximum possible revenue.
+**Status (January 2027):** forecast models and battery dispatch are done. The main model averages three XGBoost models and linear regression, trained on up to 10 years of data. It cuts the baseline error by 65% on October-December 2025 and by 66% on 2026. A battery scheduled with it earns 94-97% of the maximum possible revenue.
 
 ![Hourly and daily average day-ahead price in 2025](price_2025.png)
 
@@ -85,7 +85,9 @@ All groups were chosen because they lowered the error on October 2023 to Septemb
 | October-December 2025 | 8.9 | 10.0 | -61% |
 | 2026 | 12.1 | 12.9 | -64% |
 
-This still uses the official load forecast, which SMARD already shows in the morning (checked on 27 December 2026 at 10:28). GFS is therefore not built in: the error is higher, and its only advantage is the earlier time.
+This still uses the official load forecast, which SMARD already shows in the morning (checked on 27 December 2026 at 10:28). The error is higher, so the official forecasts remain the normal input.
+
+**GFS as a stand-in:** on 31 December 2026 the official wind and solar forecasts for the next day were still missing shortly before midnight, so no forecast was possible. On such days `prognose.py` and `protokoll.py` now use GFS and say so (`gfs.py`, column `wetter` in `protokoll.csv`). Official values are never replaced. The price models are still trained on official forecasts, and only the missing days come from GFS. If every day were such a day, the error would be 9.8 instead of 8.9 €/MWh on October-December 2025 and 13.3 instead of 12.1 on 2026 (38% of the baseline). The official load forecast is still needed.
 
 ## Battery dispatch
 A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and paid at the actual prices. A mixed-integer optimization finds the best schedule.
@@ -110,6 +112,7 @@ A 1 MW / 2 MWh battery is scheduled for each day with the forecast prices and pa
 - **Better use of existing data beats more data sources.** Five more groups are built into `indikatoren.py`: regional and school holidays, Austria's residual load, recent forecast errors, solar and wind expansion, and power plant output. None of them helped on October 2023 to September 2025 (tested with the previous mix, the error stayed between 11.4 and 11.6 €/MWh). They are therefore off by default and can be switched on with `--indikatoren`.
 - **Fuel prices are already in the power price.** Oil (FRED), monthly gas (FRED) and CO2 prices (EEX auctions) changed the validation error by less than 0.1 €/MWh. Daily gas prices are free only for the last 60 days, too short for a test. They are therefore not built in. The same holds for the temperature in France (9 stations, NOAA): even with a perfect weather forecast, the validation error falls by only 0.03 €/MWh.
 - **More than one year of history helps, and weighting recent data more helps further.** Tested before the residual load and neighbour features were added: on the validation period, 1 year of data gave an error of 15.0 €/MWh, 9 years with equal weights 14.9, and 9 years with a one-year half-life 14.0. On both tests the gain is larger (17.8 to 12.2 and 24.0 to 19.3 €/MWh). Much of it already comes from the second year: 2 years with equal weights reach 11.2 on October-December 2025, better than the 10-year model, but 21.3 on 2026, where 10 years is better. The settings were not changed after seeing these test results, because that would make the tests unfair.
+- **Large price jumps are underestimated, but there is no simple fix.** From 29 to 31 December 2026 the forecast was 11-13 €/MWh too low on three days in a row while prices rose from 33 to 84 €/MWh. In the backtests, days whose price rises by more than 30 €/MWh are forecast 7-8 €/MWh too low on average, and after large falls the forecast tends to be too high. This is only visible afterwards: the error of one day says almost nothing about the next (correlation 0.14 on validation, -0.01 on 2026). Correcting by recent errors lowers the validation error by less than 1% and slightly raises both test errors. Amplifying predicted jumps does not help either. No correction is built in.
 - **Price spikes remain hard.** In 2026, the mix is off by 24 €/MWh on average above 200 €/MWh, and more often too low than too high.
 - **A battery needs the right order of hours, not the exact price.** The longer history and the new features make the price forecast much better, but change the battery revenue with XGBoost by less than 2 percentage points. Even the simple baseline earns 79-86% of the maximum.
 
@@ -124,8 +127,9 @@ On workdays, prices peak in the morning and in the evening. On weekends and publ
 
 ## Data
 - **Source:** [Energy-Charts API](https://api.energy-charts.info/) (Fraunhofer ISE). Prices of the neighbouring markets: [SMARD](https://www.smard.de/). Price data: Bundesnetzagentur | SMARD.de, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- **Backup source:** if Energy-Charts is not available, `prognose.py` and `daten.py` automatically use SMARD for the German data too. Both sources give the same values (compared for parts of 2020, 2025 and 2026).
+- **Backup source:** if Energy-Charts is not available, `prognose.py` and `daten.py` automatically use SMARD for the German data too. The same happens for single missing values, for example if Energy-Charts answers but does not have the next day yet. Both sources give the same values (compared for parts of 2020, 2025 and 2026).
 - **Extra indicators:** `indikatoren.csv.gz` from SMARD and `ferien.csv` from [OpenHolidays](https://www.openholidaysapi.org/), population-weighted by federal state.
+- **Weather stand-in:** `gfs_archiv.npz` with the 00 UTC runs of the US weather model [GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/) (NOAA) since 2021, averaged over 30 boxes of 2 x 2 degrees around Germany. `python gfs.py` adds newer runs.
 - **Training data:** `historie.csv.gz` with hourly values since January 2016: price in €/MWh and day-ahead forecasts of load, onshore wind, offshore wind and solar for Germany in MW, plus prices in France, southern Norway and Switzerland. `zeit` is the start of the hour in UTC. Before October 2018, prices are from the former DE-AT-LU bidding zone.
 - **Prices 2025:** `preise_2025.csv` for the notebook and the charts, in the same format.
 - **Processing:** the auction switched from hourly to 15-minute prices for delivery from 1 October 2025. These are averaged to hourly values.

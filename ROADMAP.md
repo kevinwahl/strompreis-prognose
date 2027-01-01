@@ -34,6 +34,9 @@ the same way, so the results table in the README stays a fair comparison.
 - ✅ Temperature in France: tested, no gain, not built in
 - ✅ Daily log of real forecasts (`protokoll.py`)
 - ✅ Swiss price for the delivery day (auction one hour earlier): 2026 error from 40% to 34% of the baseline
-- ✅ GFS weather forecast from before the auction: tested, higher error than with the official forecasts (2026: 36% instead of 34% of the baseline), not built in
+- ✅ GFS weather forecast from before the auction: tested, higher error than with the official forecasts (2026: 36% instead of 34% of the baseline), not used in normal operation
+- ✅ GFS as a stand-in on days when the official wind and solar forecasts are missing (`gfs.py`)
+- ✅ SMARD also fills single gaps of Energy-Charts
+- ✅ Correction for forecasts that are too low several days in a row: tested, no gain, not built in
 - Goal: error below 35% of the baseline (reached on 2026 in the backtest, 35% on October-December 2025)
 - Daily gas prices with a long history, plant outages

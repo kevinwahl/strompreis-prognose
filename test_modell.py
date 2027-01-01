@@ -1,13 +1,16 @@
 """python -m pytest test_modell.py"""
 import numpy as np
 import pandas as pd
+import pytest
+from xgboost import XGBRegressor
 
 import daten
+import gfs
 import protokoll
 from daten import NACHBARN, lade_historie
 from indikatoren import lade_indikatoren, zusatzmerkmale
 from modell import EXOGEN, XGBoostSpitzen, liefertag, merkmale, trainieren
-from prognose import prognose
+from prognose import mit_ersatz, prognose
 
 
 def lade_2025():
@@ -138,6 +141,51 @@ def test_smard_springt_bei_ausfall_ein(monkeypatch):
 
     df = daten.aktuelle_historie(preise_bis="2026-12-24", prognosen_bis="2026-12-24")
     pd.testing.assert_frame_equal(df, voll, check_freq=False)
+
+
+def test_smard_fuellt_luecken_von_energy_charts(monkeypatch):
+    """Ohne Internet: Energy-Charts antwortet, aber der letzte Tag und eine Solarstunde fehlen."""
+    voll = lade_historie().loc[:"2026-12-23 22:00"]
+    neu = voll.loc["2026-12-21 23:00":]
+    heute = neu.index < "2026-12-22 23:00"
+    prognosen = neu.loc[heute, EXOGEN].copy()
+    prognosen.iloc[5, 3] = np.nan
+    geladen = []
+
+    def smard(start, end, filter_nr, region="DE"):
+        geladen.append(set(filter_nr))
+        return neu[list(filter_nr)] + 1  # an der 1 ist die Quelle erkennbar
+
+    monkeypatch.setattr(daten, "lade_historie", lambda: voll[voll.index < neu.index[0]])
+    monkeypatch.setattr(daten, "lade_preise", lambda a, b: neu.loc[heute, "preis"])
+    monkeypatch.setattr(daten, "lade_prognosen", lambda a, b: prognosen)
+    monkeypatch.setattr(daten, "lade_nachbarn", lambda a, b, ch: neu[list(NACHBARN)])
+    monkeypatch.setattr(daten, "lade_smard", smard)
+    df = daten.aktuelle_historie(preise_bis="2026-12-22", prognosen_bis="2026-12-23").loc[neu.index]
+    assert geladen == [set(EXOGEN)]  # Preise waren vollstaendig
+    erwartet = neu[EXOGEN].add(np.where(heute, 0, 1), axis=0)
+    erwartet.iloc[5, 3] = neu["solar"].iloc[5] + 1
+    pd.testing.assert_frame_equal(df[EXOGEN], erwartet, check_freq=False)
+
+
+def test_gfs_springt_nur_ein_wenn_offizielle_prognosen_fehlen(monkeypatch):
+    """Ohne Internet: Wetterlaeufe aus dem Archiv, zwei Tage ohne offizielle Wind- und Solarprognosen."""
+    monkeypatch.setattr(gfs, "lade_lauf", lambda tag: pytest.fail("kein Download erwartet"))
+    monkeypatch.setattr(gfs, "_baeume", lambda: XGBRegressor(n_estimators=60, n_jobs=-1))
+    df = lade_historie().loc["2024-12":"2026-12-22 22:00"]
+    tag = pd.Timestamp("2026-12-22")
+    gleich, quelle = mit_ersatz(df, tag)
+    assert gleich is df and quelle == "offiziell"
+
+    leer = df.copy()
+    offen = liefertag(df.index) >= tag - pd.Timedelta(days=1)
+    leer.loc[offen, daten.WETTER] = np.nan
+    voll, quelle = mit_ersatz(leer, tag)
+    assert quelle == "GFS" and voll[daten.WETTER].notna().all(axis=None)
+    pd.testing.assert_frame_equal(voll[~offen], df[~offen])
+    abweichung = (voll.loc[offen, "wind_onshore"] - df.loc[offen, "wind_onshore"]).abs().mean()
+    assert abweichung < 0.4 * df["wind_onshore"].mean()
+    assert prognose(df["preis"], voll, tag).notna().all()
 
 
 def test_indikatoren_ohne_blick_in_die_zukunft():
