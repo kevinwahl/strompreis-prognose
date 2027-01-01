@@ -24,6 +24,7 @@ the same way, so the results table in the README stays a fair comparison.
 | 8 | Polish | Clean notebooks, final charts, README summary of results and lessons learned. | ✅ |
 
 ## Possible extras (only if time allows)
+- ENTSO-E as main source (`entsoe.py`): built in, comparison with the current source still to run (`compare_sources.py`)
 - ✅ More training data (since 2016), with recent years weighted more
 - ✅ Course of the residual load, price at similar residual load, prices of neighbouring countries
 - ✅ SMARD as backup source, average of XGBoost and linear regression as main model

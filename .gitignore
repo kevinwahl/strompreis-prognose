@@ -3,3 +3,6 @@ __pycache__/
 .ipynb_checkpoints/
 ergebnisse*.csv
 prognose_20*.csv
+.env*
+!.env.example
+entsoe_*.csv.gz
